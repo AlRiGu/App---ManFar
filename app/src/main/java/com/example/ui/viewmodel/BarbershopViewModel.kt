@@ -556,26 +556,7 @@ class BarbershopViewModel(
         }
     }
 
-    // --- Notifications & Push Broadcast ---
-    fun sendBroadcastPushReminders() {
-        launchSafely("No se pudieron guardar los cambios") {
-            val todayStr = LocalDate.now().toString()
-            val tomorrowStr = LocalDate.now().plusDays(1).toString()
-            val upcoming = allAppointments.value.filter {
-                (it.date == todayStr || it.date == tomorrowStr) && it.status == "CONFIRMED"
-            }
-
-            val count = maxOf(upcoming.size, 1)
-            val notif = NotificationEntity(
-                title = "Recordatorios Automáticos Enviados 📲",
-                message = "Se enviaron $count notificaciones push con recordatorio de asistencia a clientes con citas próximas.",
-                type = "REMINDER"
-            )
-            repository.insertNotification(notif.toModel(), BarbershopRepository.ADMIN_RECIPIENT)
-            showToast(notif.title, notif.message)
-        }
-    }
-
+    // --- Notifications ---
     fun markAllNotificationsRead() {
         launchSafely("No se pudieron guardar los cambios") {
             val recipient = notificationRecipient(_currentRole.value, _currentUser.value) ?: return@launchSafely

@@ -411,7 +411,6 @@ fun SharedApp() {
                         tonalElevation = 8.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(76.dp)
                             .border(1.dp, DarkBorder, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                             .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                     ) {
@@ -667,6 +666,9 @@ fun SharedApp() {
                         "CLIENT_PROFILE" -> {
                             ClientProfileScreen(
                                 user = currentUser,
+                                appointments = appointments.filter {
+                                    it.clientEmail.equals(currentUser.email, ignoreCase = true)
+                                },
                                 onUpdateProfile = { updated ->
                                     currentUser = updated
                                     activeNotificationToast = NotificationModel(
@@ -724,13 +726,6 @@ fun SharedApp() {
                                         id = 903,
                                         title = "Cita Cancelada",
                                         message = "La cita fue cancelada."
-                                    )
-                                },
-                                onSendBroadcastReminders = {
-                                    activeNotificationToast = NotificationModel(
-                                        id = 904,
-                                        title = "Recordatorios Enviados 🔔",
-                                        message = "Avisos push emitidos a los clientes agendados."
                                     )
                                 },
                                 onNavigateToCalendar = { activeTab = "ADMIN_CALENDAR" },

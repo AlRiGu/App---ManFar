@@ -257,6 +257,7 @@ fun ManFarAppRoot(viewModel: BarbershopViewModel) {
                         "CLIENT_PROFILE" -> {
                             ClientProfileScreen(
                                 user = currentUser.toModel(),
+                                appointments = userAppointments.map { it.toModel() },
                                 onUpdateProfile = { updatedModel ->
                                     viewModel.updateUserProfile(updatedModel.toEntity())
                                 },
@@ -280,7 +281,6 @@ fun ManFarAppRoot(viewModel: BarbershopViewModel) {
                                 onConfirmAppointment = { viewModel.confirmAppointment(it) },
                                 onCompleteAppointment = { viewModel.completeAppointment(it) },
                                 onCancelAppointment = { viewModel.cancelAppointment(it) },
-                                onSendBroadcastReminders = { viewModel.sendBroadcastPushReminders() },
                                 onNavigateToCalendar = { viewModel.setTab("ADMIN_CALENDAR") },
                                 onNavigateToServices = { viewModel.setTab("ADMIN_SERVICES") },
                                 onNavigateToAvailability = { viewModel.setTab("ADMIN_AVAILABILITY") },
@@ -409,7 +409,6 @@ fun ManFarBottomNavigation(
         tonalElevation = 8.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .height(76.dp)
             .border(1.dp, DarkBorder, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
             .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
     ) {

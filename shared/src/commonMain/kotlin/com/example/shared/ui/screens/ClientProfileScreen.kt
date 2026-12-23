@@ -31,8 +31,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,8 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.shared.model.AppointmentModel
 import com.example.shared.model.ClientUserModel
 import com.example.shared.ui.theme.DarkBorder
 import com.example.shared.ui.theme.DarkBorderGold
@@ -64,6 +64,7 @@ import com.example.shared.ui.theme.getTextFieldColors
 @Composable
 fun ClientProfileScreen(
     user: ClientUserModel,
+    appointments: List<AppointmentModel>,
     onUpdateProfile: (ClientUserModel) -> Unit,
     onSwitchToAdmin: (() -> Unit)?,
     onLogout: () -> Unit,
@@ -73,7 +74,9 @@ fun ClientProfileScreen(
     var phone by remember(user) { mutableStateOf(user.phone) }
     var preferredBarber by remember(user) { mutableStateOf(user.preferredBarber) }
     var isEditing by remember { mutableStateOf(false) }
-    var pushNotificationsEnabled by remember { mutableStateOf(true) }
+
+    val visits = appointments.filter { it.status == "COMPLETED" }
+    val favoriteService = visits.groupingBy { it.serviceName }.eachCount().maxByOrNull { it.value }?.key
 
     val barbersList = listOf("Manuel")
 
@@ -141,23 +144,28 @@ fun ClientProfileScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text(text = "Visitas", color = TextMuted, fontSize = 11.sp)
-                        Text(text = "8", color = GoldLight, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(text = "${visits.size}", color = GoldLight, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                     Box(modifier = Modifier.width(1.dp).height(24.dp).background(DarkBorder))
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(text = "Nivel", color = TextMuted, fontSize = 11.sp)
-                        Text(text = "VIP Gold", color = GoldAmberGlow, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Box(modifier = Modifier.width(1.dp).height(24.dp).background(DarkBorder))
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(text = "Favorito", color = TextMuted, fontSize = 11.sp)
-                        Text(text = "Degradado", color = GoldLight, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(2f)
+                    ) {
+                        Text(text = "Servicio favorito", color = TextMuted, fontSize = 11.sp)
+                        Text(
+                            text = favoriteService ?: "Aún sin visitas",
+                            color = GoldLight,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 18.sp
+                        )
                     }
                 }
             }
@@ -292,47 +300,6 @@ fun ClientProfileScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
-
-        // Notifications & Alerts
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
-            shape = RoundedCornerShape(16.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, DarkBorder)
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Text(
-                    text = "Notificaciones y Avisos",
-                    color = TextWhite,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Recordatorios de Citas Push", color = TextWhite, fontSize = 13.sp)
-                        Text(text = "Recibir alerta 2 horas antes de tu turno", color = TextMuted, fontSize = 11.sp)
-                    }
-                    Switch(
-                        checked = pushNotificationsEnabled,
-                        onCheckedChange = { pushNotificationsEnabled = it },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = DarkObsidian,
-                            checkedTrackColor = GoldLight,
-                            uncheckedTrackColor = DarkSurface
-                        )
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
 
         // Switch to Admin Panel Button (solo para administradores)
         if (onSwitchToAdmin != null) {
