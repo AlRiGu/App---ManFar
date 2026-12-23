@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -11,31 +12,50 @@ import com.example.data.local.entity.AvailabilityBlockEntity
 import com.example.data.local.entity.ClientUserEntity
 import com.example.data.local.entity.NotificationEntity
 import com.example.data.local.entity.ServiceEntity
+import com.example.data.mapper.toEntity
+import com.example.data.mapper.toModel
 import com.example.data.repository.BarbershopRepository
+import com.example.shared.currentLocalDateTimeIso
+import com.example.shared.logic.BarbershopCoreLogic
+import com.example.shared.repository.SlotUnavailableException
+import com.example.shared.util.todayIso
 import com.example.ui.model.AvailableBarbers
 import com.example.ui.model.Barber
 import com.example.ui.model.BusinessKpis
 import com.example.ui.model.DayIncomePoint
 import com.example.ui.model.ServiceRevenueShare
 import com.example.ui.model.TimeSlotItem
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class BarbershopViewModel(
     private val repository: BarbershopRepository,
     private val authService: FirebaseAuthService = FirebaseAuthService()
 ) : ViewModel() {
 
     // Auth & Navigation State
-    private val _isLoggedIn = MutableStateFlow(true)
+    private val _isLoggedIn = MutableStateFlow(false)
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
     private val _currentRole = MutableStateFlow("CLIENT") // "CLIENT" or "ADMIN"
@@ -50,48 +70,49 @@ class BarbershopViewModel(
     private val _authError = MutableStateFlow<String?>(null)
     val authError: StateFlow<String?> = _authError.asStateFlow()
 
-    private val _currentUser = MutableStateFlow(
-        ClientUserEntity(
-            id = 1,
-            name = "Carlos Mendoza",
-            email = "carlos.mendoza@gmail.com",
-            phone = "+34 612 345 678",
-            role = "CLIENT",
-            preferredBarber = "Manuel",
-            avatarInitials = "CM"
-        )
-    )
+    private val _currentUser = MutableStateFlow(SignedOutUser)
     val currentUser: StateFlow<ClientUserEntity> = _currentUser.asStateFlow()
 
+    // Los datos solo se leen con sesión iniciada: los listeners previos al acceso serían rechazados
+    private fun <T> whenSignedIn(source: (ClientUserEntity) -> Flow<T>, signedOut: T): Flow<T> =
+        combine(_isLoggedIn, _currentUser) { loggedIn, user -> user.takeIf { loggedIn } }
+            .distinctUntilChanged { a, b -> a?.email == b?.email && a?.role == b?.role }
+            .flatMapLatest { user -> if (user == null) flowOf(signedOut) else source(user) }
+
+    private fun <T> whenAdmin(source: Flow<List<T>>): Flow<List<T>> =
+        whenSignedIn({ user -> if (user.role == "ADMIN") source else flowOf(emptyList()) }, emptyList())
+
     // Data Streams from Repository
-    val allServices: StateFlow<List<ServiceEntity>> = repository.allServicesEntities
+    val allServices: StateFlow<List<ServiceEntity>> = whenSignedIn({ repository.allServicesEntities }, emptyList())
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val activeServices: StateFlow<List<ServiceEntity>> = repository.activeServicesEntities
+    val activeServices: StateFlow<List<ServiceEntity>> = whenSignedIn({ repository.activeServicesEntities }, emptyList())
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val allAppointments: StateFlow<List<AppointmentEntity>> = repository.allAppointmentsEntities
+    val allAppointments: StateFlow<List<AppointmentEntity>> = whenAdmin(repository.allAppointmentsEntities)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val availabilityBlocks: StateFlow<List<AvailabilityBlockEntity>> = repository.allBlocksEntities
+    val availabilityBlocks: StateFlow<List<AvailabilityBlockEntity>> = whenSignedIn({ repository.allBlocksEntities }, emptyList())
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val allBlocks: StateFlow<List<AvailabilityBlockEntity>> = availabilityBlocks
 
-    val clients: StateFlow<List<ClientUserEntity>> = repository.allClientsEntities
+    val clients: StateFlow<List<ClientUserEntity>> = whenAdmin(repository.allClientsEntities)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val allClients: StateFlow<List<ClientUserEntity>> = clients
 
-    val notifications: StateFlow<List<NotificationEntity>> = repository.allNotificationsEntities
+    val notifications: StateFlow<List<NotificationEntity>> = combine(_currentRole, _currentUser, ::notificationRecipient)
+        .distinctUntilChanged()
+        .flatMapLatest { recipient ->
+            if (recipient == null) flowOf(emptyList())
+            else repository.notificationsFor(recipient).map { list -> list.map { it.toEntity() } }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val allNotifications: StateFlow<List<NotificationEntity>> = notifications
 
     // Client's appointments
-    val userAppointments: StateFlow<List<AppointmentEntity>> = combine(
-        repository.allAppointmentsEntities,
-        _currentUser
-    ) { appointments, user ->
-        appointments.filter { it.clientEmail.equals(user.email, ignoreCase = true) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val userAppointments: StateFlow<List<AppointmentEntity>> = whenSignedIn({ user ->
+        repository.appointmentsForClient(user.email).map { list -> list.map { it.toEntity() } }
+    }, emptyList()).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val clientAppointments: StateFlow<List<AppointmentEntity>> = userAppointments
 
     // Business KPIs for Admin
@@ -204,43 +225,36 @@ class BarbershopViewModel(
     private val _bookingSuccessMessage = MutableStateFlow<String?>(null)
     val bookingSuccessMessage: StateFlow<String?> = _bookingSuccessMessage.asStateFlow()
 
+    private val _isBooking = MutableStateFlow(false)
+    val isBooking: StateFlow<Boolean> = _isBooking.asStateFlow()
+
+    private val occupiedSlots: Flow<Set<String>> = _selectedBookingDate.flatMapLatest { date ->
+        whenSignedIn({ repository.occupiedSlots(date).onStart { emit(emptySet()) } }, emptySet())
+    }
+
+    // Refresca los huecos ya pasados mientras la pantalla está abierta
+    private val nowIso: Flow<String> = flow {
+        while (true) {
+            emit(currentLocalDateTimeIso())
+            delay(30_000)
+        }
+    }.distinctUntilChanged()
+
     // Available Slots Reactive Stream
     val availableSlots: StateFlow<List<TimeSlotItem>> = combine(
         _selectedBookingDate,
-        allAppointments,
-        availabilityBlocks
-    ) { date, appts, blocks ->
-        val baseHours = listOf(
-            "09:00", "09:45", "10:30", "11:15", "12:00",
-            "12:45", "13:30", "15:00", "15:45", "16:30",
-            "17:15", "18:00", "18:45", "19:30"
-        )
-        val dayAppointments = appts.filter { it.date == date && it.status != "CANCELLED" }
-        val dayBlocks = blocks.filter { it.date == date }
-        val isFullDayBlocked = dayBlocks.any { it.blockType == "FULL_DAY" }
-
-        baseHours.map { time ->
-            if (isFullDayBlocked) {
-                val reason = dayBlocks.firstOrNull { it.blockType == "FULL_DAY" }?.reason ?: "Día no laborable"
-                TimeSlotItem(time = time, isAvailable = false, unavailableReason = reason)
-            } else {
-                val isBooked = dayAppointments.any { it.timeSlot == time }
-                val isTimeBlocked = dayBlocks.any { b ->
-                    b.blockType == "TIME_RANGE" && time >= b.startTime && time <= b.endTime
-                }
-
-                if (isBooked) {
-                    TimeSlotItem(time = time, isAvailable = false, unavailableReason = "Ocupado")
-                } else if (isTimeBlocked) {
-                    val reason = dayBlocks.firstOrNull {
-                        it.blockType == "TIME_RANGE" && time >= it.startTime && time <= it.endTime
-                    }?.reason ?: "Bloqueado"
-                    TimeSlotItem(time = time, isAvailable = false, unavailableReason = reason)
-                } else {
-                    TimeSlotItem(time = time, isAvailable = true)
-                }
-            }
-        }
+        _selectedBookingService,
+        occupiedSlots,
+        availabilityBlocks,
+        nowIso
+    ) { date, service, occupied, blocks, now ->
+        BarbershopCoreLogic.computeAvailableTimeSlots(
+            selectedDate = date,
+            occupiedSlots = occupied,
+            blocks = blocks.map { it.toModel() },
+            durationMinutes = service?.durationMinutes ?: BarbershopCoreLogic.SLOT_LENGTH_MINUTES,
+            nowIso = now
+        ).map { TimeSlotItem(it.time, it.isAvailable, it.unavailableReason) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // In-App Toast Banner
@@ -253,30 +267,22 @@ class BarbershopViewModel(
         _currentTab.value = tab
     }
 
+    /** Cambia entre el panel y la vista de cliente. Solo disponible para administradores. */
     fun switchRole(role: String) {
+        if (_currentUser.value.role != "ADMIN") return
         _currentRole.value = role
-        if (role == "ADMIN") {
-            _currentTab.value = "ADMIN_DASHBOARD"
-            _currentUser.value = ClientUserEntity(
-                id = 99,
-                name = "Admin ManFar",
-                email = "admin@manfarbarbershop.com",
-                phone = "+34 910 000 111",
-                role = "ADMIN",
-                preferredBarber = "Todos",
-                avatarInitials = "MF"
-            )
-        } else {
-            _currentTab.value = "CLIENT_HOME"
-            _currentUser.value = ClientUserEntity(
-                id = 1,
-                name = "Carlos Mendoza",
-                email = "carlos.mendoza@gmail.com",
-                phone = "+34 612 345 678",
-                role = "CLIENT",
-                preferredBarber = "Manuel",
-                avatarInitials = "CM"
-            )
+        _currentTab.value = if (role == "ADMIN") "ADMIN_DASHBOARD" else "CLIENT_HOME"
+        selectDate(todayIso())
+    }
+
+    init {
+        // Firebase conserva la sesión entre arranques
+        authService.currentUser?.let { user ->
+            viewModelScope.launch {
+                _authLoading.value = true
+                openSession(user, fallbackName = "")
+                _authLoading.value = false
+            }
         }
     }
 
@@ -286,163 +292,129 @@ class BarbershopViewModel(
         isRegister: Boolean,
         name: String,
         onSuccess: () -> Unit = {}
+    ) = authenticate(
+        fallbackName = name,
+        welcome = if (isRegister) "¡Cuenta creada!" else "¡Bienvenido de vuelta a ManFar!",
+        defaultError = "Error de autenticación con Firebase",
+        onSuccess = onSuccess
     ) {
-        viewModelScope.launch {
-            _authLoading.value = true
-            _authError.value = null
-            val result = if (isRegister) {
-                authService.signUpWithEmail(name, email, password)
-            } else {
-                authService.signInWithEmail(email, password)
-            }
-
-            _authLoading.value = false
-            result.onSuccess { user ->
-                val userEmail = user.email ?: email.trim()
-                val existingFirestoreUser = try {
-                    repository.getUserByEmail(userEmail)
-                } catch (_: Exception) {
-                    null
-                }
-
-                val displayName = existingFirestoreUser?.name?.takeIf { it.isNotBlank() }
-                    ?: user.displayName?.takeIf { it.isNotBlank() }
-                    ?: if (name.isNotBlank()) name else userEmail.substringBefore("@")
-                val isExplicitAdmin = userEmail.contains("admin", ignoreCase = true) || 
-                        userEmail.equals("admin@manfarbarbershop.com", ignoreCase = true)
-                val role = existingFirestoreUser?.role ?: if (isExplicitAdmin) "ADMIN" else "CLIENT"
-
-                val clientUser = existingFirestoreUser?.copy(
-                    name = displayName,
-                    phone = if (existingFirestoreUser.phone.isNotBlank()) existingFirestoreUser.phone else (user.phoneNumber ?: "")
-                ) ?: ClientUserEntity(
-                    id = System.currentTimeMillis(),
-                    name = displayName,
-                    email = userEmail,
-                    phone = user.phoneNumber ?: "",
-                    role = role,
-                    preferredBarber = if (role == "ADMIN") "Todos" else "Manuel",
-                    avatarInitials = displayName.take(2).uppercase()
-                )
-
-                // Sync with repository (persists to Room local cache and Firestore)
-                repository.insertUser(clientUser)
-
-                _currentUser.value = clientUser
-                _currentRole.value = clientUser.role
-                _isLoggedIn.value = true
-                _currentTab.value = if (clientUser.role.equals("ADMIN", ignoreCase = true)) "ADMIN_DASHBOARD" else "CLIENT_HOME"
-
-                val msg = if (isRegister) "¡Cuenta creada en Firebase!" else "¡Bienvenido de vuelta a ManFar!"
-                showToast("Autenticación Exitosa ✂️", msg)
-                onSuccess()
-            }.onFailure { err ->
-                // Cross-platform sync & offline-first fallback:
-                // Check if user exists in Firestore (registered on iOS) or Room local cache
-                val fallbackUser = try { repository.getUserByEmail(email.trim()) } catch (_: Exception) { null }
-                if (fallbackUser != null) {
-                    _currentUser.value = fallbackUser
-                    _currentRole.value = fallbackUser.role
-                    _isLoggedIn.value = true
-                    _currentTab.value = if (fallbackUser.role.equals("ADMIN", ignoreCase = true)) "ADMIN_DASHBOARD" else "CLIENT_HOME"
-                    showToast("Acceso Concedido ✂️", "Perfil sincronizado con Room y Firestore.")
-                    onSuccess()
-                } else {
-                    _authError.value = err.localizedMessage ?: "Error de autenticación con Firebase"
-                }
-            }
+        if (isRegister) {
+            authService.signUpWithEmail(name, email, password)
+        } else {
+            authService.signInWithEmail(email, password)
         }
     }
 
     fun authenticateWithGoogle(
         context: Context,
         onSuccess: () -> Unit = {}
+    ) = authenticate(
+        fallbackName = "",
+        welcome = "¡Bienvenido a ManFar!",
+        defaultError = "Error al autenticar con Google",
+        onSuccess = onSuccess
+    ) {
+        authService.signInWithGoogleCredential(context)
+    }
+
+    private fun authenticate(
+        fallbackName: String,
+        welcome: String,
+        defaultError: String,
+        onSuccess: () -> Unit,
+        signIn: suspend () -> Result<FirebaseUser>
     ) {
         viewModelScope.launch {
             _authLoading.value = true
             _authError.value = null
-            val result = authService.signInWithGoogleCredential(context)
-            _authLoading.value = false
-
-            result.onSuccess { user ->
-                val userEmail = user.email ?: "usuario.google@gmail.com"
-                val existingFirestoreUser = try {
-                    repository.getUserByEmail(userEmail)
-                } catch (_: Exception) {
-                    null
+            signIn()
+                .onSuccess { user ->
+                    if (openSession(user, fallbackName)) {
+                        showToast("Autenticación Exitosa ✂️", welcome)
+                        onSuccess()
+                    }
                 }
-
-                val displayName = existingFirestoreUser?.name?.takeIf { it.isNotBlank() }
-                    ?: user.displayName?.takeIf { it.isNotBlank() }
-                    ?: "Cliente Google"
-                val isExplicitAdmin = userEmail.contains("admin", ignoreCase = true) || 
-                        userEmail.equals("admin@manfarbarbershop.com", ignoreCase = true)
-                val role = existingFirestoreUser?.role ?: if (isExplicitAdmin) "ADMIN" else "CLIENT"
-
-                val clientUser = existingFirestoreUser?.copy(
-                    name = displayName,
-                    phone = if (existingFirestoreUser.phone.isNotBlank()) existingFirestoreUser.phone else (user.phoneNumber ?: "")
-                ) ?: ClientUserEntity(
-                    id = System.currentTimeMillis(),
-                    name = displayName,
-                    email = userEmail,
-                    phone = user.phoneNumber ?: "",
-                    role = role,
-                    preferredBarber = if (role == "ADMIN") "Todos" else "Manuel",
-                    avatarInitials = displayName.take(2).uppercase()
-                )
-
-                repository.insertUser(clientUser)
-
-                _currentUser.value = clientUser
-                _currentRole.value = clientUser.role
-                _isLoggedIn.value = true
-                _currentTab.value = if (clientUser.role.equals("ADMIN", ignoreCase = true)) "ADMIN_DASHBOARD" else "CLIENT_HOME"
-
-                showToast("Google Sign-In Exitoso 🌐", "Bienvenido, $displayName")
-                onSuccess()
-            }.onFailure { err ->
-                _authError.value = err.localizedMessage ?: "Error al autenticar con Google"
-            }
+                .onFailure { err -> _authError.value = err.localizedMessage ?: defaultError }
+            _authLoading.value = false
         }
     }
 
-    fun loginQuick(role: String, email: String, name: String) {
-        _isLoggedIn.value = true
-        _currentRole.value = role
-        if (role == "ADMIN") {
-            _currentTab.value = "ADMIN_DASHBOARD"
-            _currentUser.value = ClientUserEntity(
-                id = 99,
-                name = name.ifBlank { "Admin ManFar" },
-                email = email.ifBlank { "admin@manfarbarbershop.com" },
-                phone = "+34 910 000 111",
-                role = "ADMIN",
-                preferredBarber = "Todos",
-                avatarInitials = "MF"
-            )
-        } else {
-            _currentTab.value = "CLIENT_HOME"
-            _currentUser.value = ClientUserEntity(
-                id = 1,
-                name = name.ifBlank { "Carlos Mendoza" },
-                email = email.ifBlank { "carlos.mendoza@gmail.com" },
-                phone = "+34 612 345 678",
-                role = "CLIENT",
-                preferredBarber = "Manuel",
-                avatarInitials = "CM"
-            )
+    /** Abre la sesión de un usuario ya autenticado por Firebase. */
+    private suspend fun openSession(firebaseUser: FirebaseUser, fallbackName: String): Boolean {
+        val email = firebaseUser.email?.trim()?.lowercase()
+        if (email.isNullOrBlank()) {
+            authService.signOut()
+            _authError.value = "Tu cuenta no tiene un correo asociado."
+            return false
         }
+
+        // Ante cualquier duda (sin conexión, sin permisos) se entra como cliente
+        val role = try {
+            if (repository.isAdmin(firebaseUser.uid)) "ADMIN" else "CLIENT"
+        } catch (e: FirebaseFirestoreException) {
+            Log.w(TAG, "No se pudo comprobar el rol", e)
+            "CLIENT"
+        }
+
+        val displayName = firebaseUser.displayName?.takeIf { it.isNotBlank() }
+            ?: fallbackName.ifBlank { email.substringBefore("@") }
+        val newProfile = ClientUserEntity(
+            id = System.currentTimeMillis(),
+            name = displayName,
+            email = email,
+            phone = firebaseUser.phoneNumber ?: "",
+            preferredBarber = "Manuel",
+            avatarInitials = displayName.take(2).uppercase()
+        )
+        val profile = try {
+            repository.getUserByEmail(email) ?: newProfile.also { repository.insertUser(it) }
+        } catch (e: FirebaseFirestoreException) {
+            // No se guarda nada: podría existir un perfil que ahora no se puede leer
+            Log.w(TAG, "No se pudo sincronizar el perfil", e)
+            newProfile
+        }
+
+        _currentUser.value = profile.copy(email = email, role = role)
+        _currentRole.value = role
+        _currentTab.value = if (role == "ADMIN") "ADMIN_DASHBOARD" else "CLIENT_HOME"
+        _isLoggedIn.value = true
+
+        if (role == "ADMIN") {
+            launchSafely("No se pudo preparar la agenda") {
+                repository.seedDefaultServicesIfEmpty()
+                repository.reserveSlotsForLegacyAppointments()
+            }
+        }
+        return true
     }
 
     fun logout() {
         authService.signOut()
         _isLoggedIn.value = false
+        _currentUser.value = SignedOutUser
+        _currentRole.value = "CLIENT"
         _currentTab.value = "CLIENT_HOME"
+        _selectedBookingService.value = null
+        _bookingNotes.value = ""
+        selectDate(todayIso())
+    }
+
+    /** Lanza una operación mostrando el error en pantalla en lugar de cerrar la app. */
+    private fun launchSafely(errorTitle: String, block: suspend () -> Unit) = viewModelScope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SlotUnavailableException) {
+            showToast(errorTitle, "Ese horario ya no está disponible. Elige otro.")
+        } catch (e: Exception) {
+            Log.w(TAG, errorTitle, e)
+            showToast(errorTitle, "Comprueba tu conexión e inténtalo de nuevo.")
+        }
     }
 
     fun updateUserProfile(user: ClientUserEntity) {
-        viewModelScope.launch {
+        launchSafely("No se pudieron guardar los cambios") {
             repository.updateUser(user)
             _currentUser.value = user
             showToast("Perfil Actualizado 👤", "Tus datos han sido guardados correctamente.")
@@ -451,6 +423,7 @@ class BarbershopViewModel(
 
     // --- Booking Helpers ---
     fun selectService(service: ServiceEntity) {
+        if (_selectedBookingService.value?.id != service.id) _selectedBookingTime.value = null
         _selectedBookingService.value = service
     }
 
@@ -479,37 +452,44 @@ class BarbershopViewModel(
         _bookingNotes.value = notes
     }
 
-    fun confirmBooking(onSuccess: () -> Unit) {
+    fun confirmBooking(onSuccess: (AppointmentEntity) -> Unit) {
         val service = _selectedBookingService.value ?: return
-        val barber = _selectedBookingBarber.value
-        val date = _selectedBookingDate.value
         val time = _selectedBookingTime.value ?: return
-        val user = _currentUser.value
+        if (_isBooking.value) return
+        _isBooking.value = true
 
-        viewModelScope.launch {
-            val appointment = AppointmentEntity(
-                clientName = user.name,
-                clientEmail = user.email,
-                clientPhone = user.phone,
-                barberName = barber.name,
-                serviceId = service.id,
-                serviceName = service.name,
-                servicePrice = service.price,
-                date = date,
-                timeSlot = time,
-                status = "CONFIRMED",
-                notes = _bookingNotes.value
-            )
-            repository.bookAppointment(appointment)
-            _bookingSuccessMessage.value = "¡Cita confirmada con éxito para el $date a las $time!"
+        val user = _currentUser.value
+        val appointment = AppointmentEntity(
+            clientName = user.name,
+            clientEmail = user.email,
+            clientPhone = user.phone,
+            barberName = _selectedBookingBarber.value.name,
+            serviceId = service.id,
+            serviceName = service.name,
+            servicePrice = service.price,
+            date = _selectedBookingDate.value,
+            timeSlot = time,
+            status = "CONFIRMED",
+            notes = _bookingNotes.value
+        )
+
+        launchSafely("No se pudo reservar") {
+            try {
+                repository.bookAppointment(appointment, service.durationMinutes)
+            } catch (e: SlotUnavailableException) {
+                _selectedBookingTime.value = null
+                throw e
+            }
+            _bookingSuccessMessage.value =
+                "¡Cita confirmada con éxito para el ${appointment.date} a las ${appointment.timeSlot}!"
             showToast(
                 "¡Cita Agendada! ✂️",
-                "Tu reserva para ${service.name} con ${barber.name} está lista."
+                "Tu reserva para ${service.name} con ${appointment.barberName} está lista."
             )
             _selectedBookingTime.value = null
             _bookingNotes.value = ""
-            onSuccess()
-        }
+            onSuccess(appointment)
+        }.invokeOnCompletion { _isBooking.value = false }
     }
 
     // --- Appointment Management ---
@@ -522,26 +502,15 @@ class BarbershopViewModel(
     }
 
     fun cancelAppointment(appointment: AppointmentEntity) {
-        viewModelScope.launch {
-            repository.cancelAppointment(
-                id = appointment.id,
-                clientName = appointment.clientName,
-                date = appointment.date,
-                time = appointment.timeSlot
-            )
+        launchSafely("No se pudo cancelar la cita") {
+            repository.updateAppointmentStatus(appointment.id, "CANCELLED", byAdmin = isAdminView())
             showToast("Cita Cancelada ❌", "La cita del ${appointment.date} ha sido cancelada.")
         }
     }
 
     fun updateAppointmentStatus(appointment: AppointmentEntity, newStatus: String) {
-        viewModelScope.launch {
-            repository.updateAppointmentStatus(
-                id = appointment.id,
-                status = newStatus,
-                clientName = appointment.clientName,
-                date = appointment.date,
-                time = appointment.timeSlot
-            )
+        launchSafely("No se pudo actualizar la cita") {
+            repository.updateAppointmentStatus(appointment.id, newStatus, byAdmin = isAdminView())
             val statusLabel = when (newStatus) {
                 "CONFIRMED" -> "Confirmada ✅"
                 "COMPLETED" -> "Completada 🎯"
@@ -554,7 +523,7 @@ class BarbershopViewModel(
 
     // --- Services CRUD ---
     fun saveService(service: ServiceEntity) {
-        viewModelScope.launch {
+        launchSafely("No se pudieron guardar los cambios") {
             if (service.id == 0L) {
                 repository.insertService(service)
                 showToast("Servicio Creado ✂️", "Se añadió '${service.name}' al catálogo.")
@@ -566,7 +535,7 @@ class BarbershopViewModel(
     }
 
     fun deleteService(service: ServiceEntity) {
-        viewModelScope.launch {
+        launchSafely("No se pudieron guardar los cambios") {
             repository.deleteService(service)
             showToast("Servicio Eliminado", "Se eliminó '${service.name}'.")
         }
@@ -574,14 +543,14 @@ class BarbershopViewModel(
 
     // --- Availability Blocks ---
     fun addAvailabilityBlock(block: AvailabilityBlockEntity) {
-        viewModelScope.launch {
+        launchSafely("No se pudieron guardar los cambios") {
             repository.insertBlock(block)
             showToast("Bloqueo Guardado 🔒", "Disponibilidad actualizada para el ${block.date}.")
         }
     }
 
     fun deleteAvailabilityBlock(block: AvailabilityBlockEntity) {
-        viewModelScope.launch {
+        launchSafely("No se pudieron guardar los cambios") {
             repository.deleteBlock(block)
             showToast("Bloqueo Eliminado 🔓", "Horario liberado con éxito.")
         }
@@ -589,7 +558,7 @@ class BarbershopViewModel(
 
     // --- Notifications & Push Broadcast ---
     fun sendBroadcastPushReminders() {
-        viewModelScope.launch {
+        launchSafely("No se pudieron guardar los cambios") {
             val todayStr = LocalDate.now().toString()
             val tomorrowStr = LocalDate.now().plusDays(1).toString()
             val upcoming = allAppointments.value.filter {
@@ -602,16 +571,26 @@ class BarbershopViewModel(
                 message = "Se enviaron $count notificaciones push con recordatorio de asistencia a clientes con citas próximas.",
                 type = "REMINDER"
             )
-            repository.insertNotification(notif)
+            repository.insertNotification(notif.toModel(), BarbershopRepository.ADMIN_RECIPIENT)
             showToast(notif.title, notif.message)
         }
     }
 
     fun markAllNotificationsRead() {
-        viewModelScope.launch {
-            repository.markAllNotificationsAsRead()
+        launchSafely("No se pudieron guardar los cambios") {
+            val recipient = notificationRecipient(_currentRole.value, _currentUser.value) ?: return@launchSafely
+            repository.markAllNotificationsAsRead(recipient)
             showToast("Notificaciones al día", "Todas las alertas marcadas como leídas.")
         }
+    }
+
+    private fun isAdminView() = _currentRole.value == "ADMIN"
+
+    /** El panel ve los avisos del negocio; la vista de cliente, los propios. */
+    private fun notificationRecipient(role: String, user: ClientUserEntity): String? = when {
+        user.email.isBlank() -> null
+        role == "ADMIN" -> BarbershopRepository.ADMIN_RECIPIENT
+        else -> user.email
     }
 
     private fun showToast(title: String, message: String) {
@@ -624,5 +603,10 @@ class BarbershopViewModel(
 
     fun dismissToast() {
         _toastNotification.value = null
+    }
+
+    private companion object {
+        const val TAG = "BarbershopViewModel"
+        val SignedOutUser = ClientUserEntity(name = "", email = "", phone = "")
     }
 }

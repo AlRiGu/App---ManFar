@@ -1,23 +1,30 @@
 package com.example.data.repository
 
+import android.database.SQLException
+import android.util.Log
 import com.example.data.local.dao.BarbershopDao
 import com.example.data.local.entity.AppointmentEntity
 import com.example.data.local.entity.AvailabilityBlockEntity
 import com.example.data.local.entity.ClientUserEntity
-import com.example.data.local.entity.NotificationEntity
 import com.example.data.local.entity.ServiceEntity
 import com.example.data.mapper.toEntity
 import com.example.data.mapper.toModel
+import com.example.shared.logic.BarbershopCoreLogic
 import com.example.shared.model.AppointmentModel
 import com.example.shared.model.AvailabilityBlockModel
 import com.example.shared.model.ClientUserModel
 import com.example.shared.model.NotificationModel
 import com.example.shared.model.ServiceModel
 import com.example.shared.repository.IBarbershopRepository
+import com.example.shared.repository.SlotUnavailableException
+import com.example.shared.util.todayIso
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.Transaction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -26,6 +33,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlin.random.Random
 
 class BarbershopRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(),
@@ -38,12 +46,14 @@ class BarbershopRepository(
     private val clientsCollection = firestore.collection("clients")
     private val notificationsCollection = firestore.collection("notifications")
 
-    init {
-        // Seed default catalog data in Firestore if empty
-        CoroutineScope(Dispatchers.IO).launch {
-            seedDefaultDataIfEmpty()
-        }
-    }
+    // Horas ocupadas, sin datos personales. Un documento por hueco ("2026-12-24_10:30"):
+    // si ya existe, el hueco está cogido.
+    private val slotsCollection = firestore.collection("slots")
+
+    // La existencia de admins/{uid} concede el rol. Solo se crea desde la consola de Firebase.
+    private val adminsCollection = firestore.collection("admins")
+
+    suspend fun isAdmin(uid: String): Boolean = adminsCollection.document(uid).get().await().exists()
 
     // ==========================================
     // 1. SERVICES (Firestore collection: services)
@@ -51,6 +61,7 @@ class BarbershopRepository(
     override val allServices: Flow<List<ServiceModel>> = callbackFlow {
         val registration = servicesCollection.addSnapshotListener { snapshot, error ->
             if (error != null) {
+                Log.w(TAG, "Error de lectura en Firestore", error)
                 return@addSnapshotListener
             }
             if (snapshot != null) {
@@ -80,7 +91,7 @@ class BarbershopRepository(
     }
 
     override suspend fun insertService(service: ServiceModel): Long {
-        val id = if (service.id > 0) service.id else System.currentTimeMillis()
+        val id = if (service.id > 0) service.id else newId()
         val data = mapOf(
             "id" to id,
             "name" to service.name,
@@ -124,18 +135,36 @@ class BarbershopRepository(
     // ==========================================
     // 2. APPOINTMENTS (Firestore collection: appointments)
     // ==========================================
-    override val allAppointments: Flow<List<AppointmentModel>> = callbackFlow {
-        val registration = appointmentsCollection
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    return@addSnapshotListener
-                }
-                if (snapshot != null) {
-                    val list = snapshot.documents.mapNotNull { docToAppointmentModel(it) }
-                        .sortedWith(compareBy<AppointmentModel> { it.date }.thenBy { it.timeSlot })
-                    trySend(list)
-                }
+    override val allAppointments: Flow<List<AppointmentModel>> = appointmentsFlow(appointmentsCollection)
+
+    override fun appointmentsForClient(email: String): Flow<List<AppointmentModel>> =
+        appointmentsFlow(appointmentsCollection.whereEqualTo("clientEmail", normalizeEmail(email)))
+
+    private fun appointmentsFlow(query: Query): Flow<List<AppointmentModel>> = callbackFlow {
+        val registration = query.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                Log.w(TAG, "Error al leer citas", error)
+                return@addSnapshotListener
             }
+            if (snapshot != null) {
+                val list = snapshot.documents.mapNotNull { docToAppointmentModel(it) }
+                    .sortedWith(compareBy<AppointmentModel> { it.date }.thenBy { it.timeSlot })
+                trySend(list)
+            }
+        }
+        awaitClose { registration.remove() }
+    }
+
+    override fun occupiedSlots(date: String): Flow<Set<String>> = callbackFlow {
+        val registration = slotsCollection.whereEqualTo("date", date).addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                Log.w(TAG, "Error al leer horarios ocupados", error)
+                return@addSnapshotListener
+            }
+            if (snapshot != null) {
+                trySend(snapshot.documents.mapNotNull { it.getString("time") }.toSet())
+            }
+        }
         awaitClose { registration.remove() }
     }
 
@@ -143,21 +172,24 @@ class BarbershopRepository(
         list.map { it.toEntity() }
     }
 
-    fun getAppointmentsForClient(email: String): Flow<List<AppointmentEntity>> = allAppointmentsEntities.map { list ->
-        list.filter { it.clientEmail.equals(email, ignoreCase = true) }
-    }
+    override suspend fun bookAppointment(appointment: AppointmentModel, durationMinutes: Int): Long {
+        // Los bloqueos no se pueden consultar dentro de la transacción: se leen justo antes del servidor
+        val dayBlocks = availabilityCollection.whereEqualTo("date", appointment.date)
+            .get(Source.SERVER).await()
+            .documents.mapNotNull { docToAvailabilityBlockModel(it) }
+        if (BarbershopCoreLogic.findOverlappingBlock(appointment.timeSlot, durationMinutes, dayBlocks) != null) {
+            throw SlotUnavailableException()
+        }
 
-    fun getAppointmentsForDate(date: String): Flow<List<AppointmentEntity>> = allAppointmentsEntities.map { list ->
-        list.filter { it.date == date }
-    }
-
-    override suspend fun bookAppointment(appointment: AppointmentModel): Long {
-        val id = if (appointment.id > 0) appointment.id else System.currentTimeMillis()
-        val createdAt = if (appointment.createdAt > 0) appointment.createdAt else System.currentTimeMillis()
+        val id = newId()
+        val clientEmail = normalizeEmail(appointment.clientEmail)
+        val times = BarbershopCoreLogic.slotsCoveredBy(appointment.timeSlot, durationMinutes)
+        if (times.isEmpty()) throw SlotUnavailableException()
+        val slotIds = times.map { slotId(appointment.date, it) }
         val data = mapOf(
             "id" to id,
             "clientName" to appointment.clientName,
-            "clientEmail" to appointment.clientEmail,
+            "clientEmail" to clientEmail,
             "clientPhone" to appointment.clientPhone,
             "barberName" to appointment.barberName,
             "serviceId" to appointment.serviceId,
@@ -167,62 +199,156 @@ class BarbershopRepository(
             "timeSlot" to appointment.timeSlot,
             "status" to appointment.status,
             "notes" to appointment.notes,
-            "createdAt" to createdAt
-        )
-        appointmentsCollection.document(id.toString()).set(data, SetOptions.merge()).await()
-
-        // Also register client if not existing
-        insertUser(
-            ClientUserModel(
-                name = appointment.clientName,
-                email = appointment.clientEmail,
-                phone = appointment.clientPhone,
-                role = "CLIENT"
-            )
+            "createdAt" to System.currentTimeMillis(),
+            "slotIds" to slotIds
         )
 
-        // Add real-time notification
-        insertNotification(
-            NotificationModel(
-                title = "Nueva Reserva Confirmada ✂️",
-                message = "Cita reservada para ${appointment.serviceName} el ${appointment.date} a las ${appointment.timeSlot}.",
-                appointmentId = id,
-                type = "BOOKING"
+        runTransaction { tx ->
+            requireFreeSlots(tx, slotIds, id)
+            tx.set(appointmentsCollection.document(id.toString()), data)
+            takeSlots(tx, slotIds, id)
+            putNotification(
+                tx,
+                NotificationModel(
+                    title = "Reserva Confirmada ✂️",
+                    message = "Tu cita para ${appointment.serviceName} es el ${appointment.date} a las ${appointment.timeSlot}.",
+                    appointmentId = id,
+                    type = "BOOKING"
+                ),
+                recipient = clientEmail
             )
-        )
+            putNotification(
+                tx,
+                NotificationModel(
+                    title = "Nueva Reserva Recibida 📅",
+                    message = "${appointment.clientName} ha reservado ${appointment.serviceName} el ${appointment.date} a las ${appointment.timeSlot}.",
+                    appointmentId = id,
+                    type = "BOOKING"
+                ),
+                recipient = ADMIN_RECIPIENT
+            )
+        }
         return id
     }
 
-    suspend fun bookAppointment(appointment: AppointmentEntity): Long = bookAppointment(appointment.toModel())
+    suspend fun bookAppointment(appointment: AppointmentEntity, durationMinutes: Int): Long =
+        bookAppointment(appointment.toModel(), durationMinutes)
 
-    override suspend fun updateAppointmentStatus(id: Long, status: String, clientName: String, date: String, time: String) {
-        appointmentsCollection.document(id.toString()).update("status", status).await()
+    override suspend fun updateAppointmentStatus(id: Long, status: String, byAdmin: Boolean) {
+        val appointmentRef = appointmentsCollection.document(id.toString())
+        runTransaction { tx ->
+            val doc = tx.get(appointmentRef)
+            val date = doc.getString("date").orEmpty()
+            val time = doc.getString("timeSlot").orEmpty()
+            val slotIds = slotIdsOf(doc)
+            val wasCancelled = doc.getString("status") == "CANCELLED"
 
-        val title = when (status) {
-            "CONFIRMED" -> "¡Cita Confirmada por ManFar! ✅"
-            "COMPLETED" -> "¡Cita Completada! ⭐"
-            "CANCELLED" -> "Cita Cancelada ❌"
-            else -> "Actualización de Cita 🔔"
+            if (status == "CANCELLED") {
+                // Las lecturas de una transacción van siempre antes que las escrituras
+                val ownSlots = slotIds.map { tx.get(slotsCollection.document(it)) }
+                    .filter { it.getLong("appointmentId") == id }
+                tx.update(appointmentRef, "status", status)
+                ownSlots.forEach { tx.delete(it.reference) }
+            } else {
+                if (wasCancelled) requireFreeSlots(tx, slotIds, id)
+                tx.update(appointmentRef, "status", status)
+                if (wasCancelled) takeSlots(tx, slotIds, id)
+            }
+
+            val clientName = doc.getString("clientName").orEmpty()
+            val notification = if (byAdmin) {
+                NotificationModel(
+                    title = when (status) {
+                        "CONFIRMED" -> "¡Cita Confirmada por ManFar! ✅"
+                        "COMPLETED" -> "¡Cita Completada! ⭐"
+                        "CANCELLED" -> "Cita Cancelada ❌"
+                        else -> "Actualización de Cita 🔔"
+                    },
+                    message = when (status) {
+                        "CONFIRMED" -> "Tu cita el $date a las $time ha sido confirmada."
+                        "COMPLETED" -> "Gracias por tu visita a ManFar Barbershop. ¡Esperamos verte pronto!"
+                        "CANCELLED" -> "La cita programada para el $date a las $time ha sido cancelada."
+                        else -> "Estado de tu cita: $status"
+                    },
+                    appointmentId = id,
+                    type = when (status) {
+                        "CONFIRMED" -> "CONFIRMATION"
+                        "CANCELLED" -> "CANCELLATION"
+                        else -> "SYSTEM"
+                    }
+                )
+            } else {
+                NotificationModel(
+                    title = "Cita Cancelada por el Cliente ❌",
+                    message = "$clientName ha cancelado su cita del $date a las $time.",
+                    appointmentId = id,
+                    type = "CANCELLATION"
+                )
+            }
+            val recipient = if (byAdmin) normalizeEmail(doc.getString("clientEmail").orEmpty()) else ADMIN_RECIPIENT
+            if (recipient.isNotBlank()) putNotification(tx, notification, recipient)
         }
-        val message = when (status) {
-            "CONFIRMED" -> "Tu cita el $date a las $time para $clientName ha sido confirmada."
-            "COMPLETED" -> "Gracias por tu visita a ManFar Barbershop. ¡Esperamos verte pronto!"
-            "CANCELLED" -> "La cita programada para el $date a las $time ha sido cancelada."
-            else -> "Estado de tu cita: $status"
+    }
+
+    /**
+     * Marca como ocupados los huecos de las citas futuras creadas por versiones anteriores,
+     * que no tienen "slotIds". Solo la puede ejecutar un administrador.
+     */
+    suspend fun reserveSlotsForLegacyAppointments() {
+        val durations = servicesCollection.get().await().documents
+            .mapNotNull { docToServiceModel(it) }
+            .associate { it.id to it.durationMinutes }
+        val pending = appointmentsCollection.whereGreaterThanOrEqualTo("date", todayIso()).get().await()
+            .documents
+            .filter { it.get("slotIds") == null && it.getString("status") != "CANCELLED" }
+
+        for (doc in pending) {
+            val appointment = docToAppointmentModel(doc) ?: continue
+            val duration = durations[appointment.serviceId] ?: BarbershopCoreLogic.SLOT_LENGTH_MINUTES
+            val slotIds = BarbershopCoreLogic.slotsCoveredBy(appointment.timeSlot, duration)
+                .map { slotId(appointment.date, it) }
+            runTransaction { tx ->
+                val free = slotIds.filter { !tx.get(slotsCollection.document(it)).exists() }
+                tx.update(doc.reference, "slotIds", slotIds)
+                takeSlots(tx, free, appointment.id)
+            }
         }
-        insertNotification(
-            NotificationModel(
-                title = title,
-                message = message,
-                appointmentId = id,
-                type = if (status == "CONFIRMED") "CONFIRMATION" else if (status == "CANCELLED") "CANCELLATION" else "SYSTEM"
+    }
+
+    private suspend fun runTransaction(block: (Transaction) -> Unit) {
+        try {
+            firestore.runTransaction { tx -> block(tx) }.await()
+        } catch (e: Exception) {
+            // Firestore puede envolver la excepción lanzada dentro de la transacción
+            throw generateSequence<Throwable>(e) { it.cause }.firstOrNull { it is SlotUnavailableException } ?: e
+        }
+    }
+
+    private fun requireFreeSlots(tx: Transaction, slotIds: List<String>, appointmentId: Long) {
+        val taken = slotIds.any { slot ->
+            val doc = tx.get(slotsCollection.document(slot))
+            doc.exists() && doc.getLong("appointmentId") != appointmentId
+        }
+        if (taken) throw SlotUnavailableException()
+    }
+
+    private fun takeSlots(tx: Transaction, slotIds: List<String>, appointmentId: Long) {
+        slotIds.forEach { slot ->
+            tx.set(
+                slotsCollection.document(slot),
+                mapOf(
+                    "date" to slot.substringBefore("_"),
+                    "time" to slot.substringAfter("_"),
+                    "appointmentId" to appointmentId
+                )
             )
-        )
+        }
     }
 
-    override suspend fun cancelAppointment(id: Long, clientName: String, date: String, time: String) {
-        updateAppointmentStatus(id, "CANCELLED", clientName, date, time)
-    }
+    private fun slotId(date: String, time: String) = "${date}_$time"
+
+    private fun slotIdsOf(doc: DocumentSnapshot): List<String> =
+        (doc.get("slotIds") as? List<*>)?.filterIsInstance<String>().orEmpty()
 
     // ==========================================
     // 3. AVAILABILITY BLOCKS (Firestore collection: availability)
@@ -230,6 +356,7 @@ class BarbershopRepository(
     override val allBlocks: Flow<List<AvailabilityBlockModel>> = callbackFlow {
         val registration = availabilityCollection.addSnapshotListener { snapshot, error ->
             if (error != null) {
+                Log.w(TAG, "Error de lectura en Firestore", error)
                 return@addSnapshotListener
             }
             if (snapshot != null) {
@@ -245,12 +372,8 @@ class BarbershopRepository(
         list.map { it.toEntity() }
     }
 
-    fun getBlocksForDate(date: String): Flow<List<AvailabilityBlockEntity>> = allBlocksEntities.map { list ->
-        list.filter { it.date == date }
-    }
-
     override suspend fun insertBlock(block: AvailabilityBlockModel): Long {
-        val id = if (block.id > 0) block.id else System.currentTimeMillis()
+        val id = if (block.id > 0) block.id else newId()
         val data = mapOf(
             "id" to id,
             "blockType" to block.blockType,
@@ -279,6 +402,7 @@ class BarbershopRepository(
     override val allClients: Flow<List<ClientUserModel>> = callbackFlow {
         val registration = clientsCollection.addSnapshotListener { snapshot, error ->
             if (error != null) {
+                Log.w(TAG, "Error de lectura en Firestore", error)
                 return@addSnapshotListener
             }
             if (snapshot != null) {
@@ -299,95 +423,51 @@ class BarbershopRepository(
         list.map { it.toEntity() }
     }
 
+    /**
+     * Perfil guardado del cliente, o null si no existe. Sin conexión usa la copia local y,
+     * si tampoco la hay, propaga el error para no confundir "no existe" con "no se pudo leer".
+     */
     suspend fun getUserByEmail(email: String): ClientUserEntity? {
-        val trimmedEmail = email.trim()
-        val normalizedEmail = trimmedEmail.lowercase()
-        val docId = emailToDocId(normalizedEmail)
-
-        // 1. First, check Firestore across collections & queries for cross-device sync (e.g. registered on iOS)
-        var remoteUser: ClientUserModel? = null
+        val normalizedEmail = normalizeEmail(email)
         try {
-            // A. Check clients collection with normalized docId
-            val snapshot = clientsCollection.document(docId).get().await()
-            if (snapshot.exists()) {
-                remoteUser = docToClientUserModel(snapshot)
+            val byId = clientsCollection.document(emailToDocId(normalizedEmail)).get().await()
+            val doc = if (byId.exists()) {
+                byId
+            } else {
+                clientsCollection.whereEqualTo("email", normalizedEmail).limit(1).get().await()
+                    .documents.firstOrNull()
             }
-
-            // B. If not found by docId, query by email field in clients collection
-            if (remoteUser == null) {
-                val querySnap = clientsCollection.whereEqualTo("email", normalizedEmail).limit(1).get().await()
-                if (!querySnap.isEmpty) {
-                    remoteUser = docToClientUserModel(querySnap.documents.first())
-                }
-            }
-            if (remoteUser == null) {
-                val querySnapExact = clientsCollection.whereEqualTo("email", trimmedEmail).limit(1).get().await()
-                if (!querySnapExact.isEmpty) {
-                    remoteUser = docToClientUserModel(querySnapExact.documents.first())
-                }
-            }
-
-            // C. Also check 'users' collection in Firestore
-            if (remoteUser == null) {
-                val userDoc = firestore.collection("users").document(docId).get().await()
-                if (userDoc.exists()) {
-                    remoteUser = docToClientUserModel(userDoc)
-                } else {
-                    val usersQuery = firestore.collection("users").whereEqualTo("email", normalizedEmail).limit(1).get().await()
-                    if (!usersQuery.isEmpty) {
-                        remoteUser = docToClientUserModel(usersQuery.documents.first())
-                    }
-                }
-            }
-        } catch (_: Exception) {
-            // Firestore error or offline - fallback to Room cache
-        }
-
-        // If found in Firestore, download into Room local database immediately!
-        if (remoteUser != null) {
-            val entity = remoteUser.toEntity()
-            try {
-                dao?.insertUser(entity)
-            } catch (_: Exception) {}
+            val entity = doc?.let { docToClientUserModel(it) }?.toEntity() ?: return null
+            cacheUser(entity)
             return entity
+        } catch (e: FirebaseFirestoreException) {
+            return dao?.getUserByEmail(normalizedEmail) ?: throw e
         }
+    }
 
-        // 2. Offline-first fallback: query Room local SQLite cache
+    private suspend fun cacheUser(user: ClientUserEntity) {
         try {
-            val localUser = dao?.getUserByEmail(normalizedEmail) ?: dao?.getUserByEmail(trimmedEmail)
-            if (localUser != null) {
-                return localUser
-            }
-        } catch (_: Exception) {}
-
-        return null
+            dao?.insertUser(user)
+        } catch (e: SQLException) {
+            Log.w(TAG, "No se pudo guardar el perfil en local", e)
+        }
     }
 
     override suspend fun insertUser(user: ClientUserModel): Long {
-        val id = if (user.id > 0) user.id else System.currentTimeMillis()
-        val docId = emailToDocId(user.email)
-        val entity = user.copy(id = id).toEntity()
-
-        // Cache in Room first (offline-first)
-        try {
-            dao?.insertUser(entity)
-        } catch (_: Exception) {}
-
-        // Sync with Firestore
+        val id = if (user.id > 0) user.id else newId()
+        // El rol no se guarda aquí: depende únicamente de admins/{uid}
         val data = mapOf(
             "id" to id,
             "name" to user.name,
-            "email" to user.email.trim().lowercase(),
+            "email" to normalizeEmail(user.email),
             "phone" to user.phone,
-            "role" to user.role,
             "preferredBarber" to user.preferredBarber,
             "avatarInitials" to (user.avatarInitials.ifBlank { getInitials(user.name) }),
             "notes" to user.notes,
             "createdAt" to (if (user.createdAt > 0) user.createdAt else System.currentTimeMillis())
         )
-        try {
-            clientsCollection.document(docId).set(data, SetOptions.merge()).await()
-        } catch (_: Exception) {}
+        clientsCollection.document(emailToDocId(user.email)).set(data, SetOptions.merge()).await()
+        cacheUser(user.copy(id = id).toEntity())
         return id
     }
 
@@ -401,49 +481,58 @@ class BarbershopRepository(
     // ==========================================
     // 5. NOTIFICATIONS (Firestore collection: notifications)
     // ==========================================
-    override val allNotifications: Flow<List<NotificationModel>> = callbackFlow {
+    override fun notificationsFor(recipient: String): Flow<List<NotificationModel>> = callbackFlow {
         val registration = notificationsCollection
-            .orderBy("timestamp", Query.Direction.DESCENDING)
+            .whereEqualTo("recipient", recipient)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
+                    Log.w(TAG, "Error al leer notificaciones", error)
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
-                    val list = snapshot.documents.mapNotNull { docToNotificationModel(it) }
-                    trySend(list)
+                    // Se ordena aquí para no necesitar un índice compuesto en Firestore
+                    trySend(
+                        snapshot.documents.mapNotNull { docToNotificationModel(it) }
+                            .sortedByDescending { it.timestamp }
+                    )
                 }
             }
         awaitClose { registration.remove() }
     }
 
-    val allNotificationsEntities: Flow<List<NotificationEntity>> = allNotifications.map { list ->
-        list.map { it.toEntity() }
-    }
-
-    override suspend fun insertNotification(notification: NotificationModel): Long {
-        val id = if (notification.id > 0) notification.id else System.currentTimeMillis()
-        val timestamp = if (notification.timestamp > 0) notification.timestamp else System.currentTimeMillis()
+    private fun notificationData(id: Long, notification: NotificationModel, recipient: String): Map<String, Any> {
         val data = mutableMapOf<String, Any>(
             "id" to id,
+            "recipient" to recipient,
             "title" to notification.title,
             "message" to notification.message,
-            "timestamp" to timestamp,
+            "timestamp" to System.currentTimeMillis(),
             "isRead" to notification.isRead,
             "type" to notification.type
         )
         notification.appointmentId?.let { data["appointmentId"] = it }
-        notificationsCollection.document(id.toString()).set(data, SetOptions.merge()).await()
+        return data
+    }
+
+    private fun putNotification(tx: Transaction, notification: NotificationModel, recipient: String) {
+        val id = newId()
+        tx.set(notificationsCollection.document(id.toString()), notificationData(id, notification, recipient))
+    }
+
+    override suspend fun insertNotification(notification: NotificationModel, recipient: String): Long {
+        val id = newId()
+        notificationsCollection.document(id.toString())
+            .set(notificationData(id, notification, recipient)).await()
         return id
     }
 
-    override suspend fun markAllNotificationsAsRead() {
-        val snapshot = notificationsCollection.whereEqualTo("isRead", false).get().await()
-        for (doc in snapshot.documents) {
-            doc.reference.update("isRead", true)
+    override suspend fun markAllNotificationsAsRead(recipient: String) {
+        val snapshot = notificationsCollection.whereEqualTo("recipient", recipient).get().await()
+        for (doc in snapshot.documents.filter { it.getBoolean("isRead") != true }) {
+            doc.reference.update("isRead", true).await()
         }
     }
 
-    suspend fun insertNotification(notification: NotificationEntity) = insertNotification(notification.toModel())
     suspend fun deleteNotificationById(id: Long) {
         notificationsCollection.document(id.toString()).delete().await()
     }
@@ -531,7 +620,7 @@ class BarbershopRepository(
             ?: email.substringBefore("@")
         val id = doc.getLong("id") ?: doc.id.toLongOrNull() ?: System.currentTimeMillis()
         val phone = doc.getString("phone") ?: doc.getString("phoneNumber") ?: ""
-        val role = doc.getString("role") ?: if (email.contains("admin", ignoreCase = true)) "ADMIN" else "CLIENT"
+        val role = "CLIENT" // El rol de administrador solo depende de admins/{uid}
         val preferredBarber = doc.getString("preferredBarber") ?: "Manuel"
         val avatarInitials = doc.getString("avatarInitials") ?: getInitials(name)
         val notes = doc.getString("notes") ?: ""
@@ -571,8 +660,13 @@ class BarbershopRepository(
     }
 
     private fun emailToDocId(email: String): String {
-        return email.trim().lowercase().replace(".", "_").replace("@", "_at_")
+        return normalizeEmail(email).replace(".", "_").replace("@", "_at_")
     }
+
+    private fun normalizeEmail(email: String): String = email.trim().lowercase()
+
+    /** Id ordenado por fecha y sin colisiones entre altas del mismo milisegundo. */
+    private fun newId(): Long = System.currentTimeMillis() * 1000 + Random.nextLong(1000)
 
     private fun getInitials(name: String): String {
         val parts = name.trim().split(" ").filter { it.isNotBlank() }
@@ -583,105 +677,81 @@ class BarbershopRepository(
         }
     }
 
-    private suspend fun seedDefaultDataIfEmpty() {
-        try {
-            val servicesSnapshot = servicesCollection.limit(1).get().await()
-            if (servicesSnapshot.isEmpty) {
-                val defaultServices = listOf(
-                    ServiceModel(
-                        id = 1,
-                        name = "Corte Clásico ManFar",
-                        category = "Cabello",
-                        price = 18.0,
-                        durationMinutes = 30,
-                        description = "Corte a tijera o máquina tradicional con lavado aromático y peinado final.",
-                        iconName = "content_cut",
-                        isActive = true
-                    ),
-                    ServiceModel(
-                        id = 2,
-                        name = "Degradado VIP / Skin Fade",
-                        category = "Cabello",
-                        price = 22.0,
-                        durationMinutes = 45,
-                        description = "Fade milimétrico rasurado a navaja con sombreado perfecto y fijación premium.",
-                        iconName = "content_cut",
-                        isActive = true
-                    ),
-                    ServiceModel(
-                        id = 3,
-                        name = "Arreglo de Barba & Perfilado",
-                        category = "Barba",
-                        price = 14.0,
-                        durationMinutes = 25,
-                        description = "Recorte con degradado, perfilado a navaja y tratamiento de aceites esenciales.",
-                        iconName = "face",
-                        isActive = true
-                    ),
-                    ServiceModel(
-                        id = 4,
-                        name = "Combo Total: Corte + Barba + Ritual",
-                        category = "Combos",
-                        price = 32.0,
-                        durationMinutes = 60,
-                        description = "La experiencia completa de ManFar: corte estilizado, toalla caliente y barba VIP.",
-                        iconName = "star",
-                        isActive = true
-                    ),
-                    ServiceModel(
-                        id = 5,
-                        name = "Tratamiento Capilar & Masaje",
-                        category = "Cuidado",
-                        price = 16.0,
-                        durationMinutes = 20,
-                        description = "Exfoliación de cuero cabelludo, mascarilla fortalecedora y masaje relajante.",
-                        iconName = "spa",
-                        isActive = true
-                    ),
-                    ServiceModel(
-                        id = 6,
-                        name = "Diseño de Cejas & Navaja",
-                        category = "Detalle",
-                        price = 8.0,
-                        durationMinutes = 15,
-                        description = "Limpieza geométrica y definición de cejas con navaja barbera.",
-                        iconName = "remove_red_eye",
-                        isActive = true
-                    )
+    /** Crea el catálogo inicial si no hay servicios. Solo la puede ejecutar un administrador. */
+    suspend fun seedDefaultServicesIfEmpty() {
+        val servicesSnapshot = servicesCollection.limit(1).get().await()
+        if (servicesSnapshot.isEmpty) {
+            val defaultServices = listOf(
+                ServiceModel(
+                    id = 1,
+                    name = "Corte Clásico ManFar",
+                    category = "Cabello",
+                    price = 18.0,
+                    durationMinutes = 30,
+                    description = "Corte a tijera o máquina tradicional con lavado aromático y peinado final.",
+                    iconName = "content_cut",
+                    isActive = true
+                ),
+                ServiceModel(
+                    id = 2,
+                    name = "Degradado VIP / Skin Fade",
+                    category = "Cabello",
+                    price = 22.0,
+                    durationMinutes = 45,
+                    description = "Fade milimétrico rasurado a navaja con sombreado perfecto y fijación premium.",
+                    iconName = "content_cut",
+                    isActive = true
+                ),
+                ServiceModel(
+                    id = 3,
+                    name = "Arreglo de Barba & Perfilado",
+                    category = "Barba",
+                    price = 14.0,
+                    durationMinutes = 25,
+                    description = "Recorte con degradado, perfilado a navaja y tratamiento de aceites esenciales.",
+                    iconName = "face",
+                    isActive = true
+                ),
+                ServiceModel(
+                    id = 4,
+                    name = "Combo Total: Corte + Barba + Ritual",
+                    category = "Combos",
+                    price = 32.0,
+                    durationMinutes = 60,
+                    description = "La experiencia completa de ManFar: corte estilizado, toalla caliente y barba VIP.",
+                    iconName = "star",
+                    isActive = true
+                ),
+                ServiceModel(
+                    id = 5,
+                    name = "Tratamiento Capilar & Masaje",
+                    category = "Cuidado",
+                    price = 16.0,
+                    durationMinutes = 20,
+                    description = "Exfoliación de cuero cabelludo, mascarilla fortalecedora y masaje relajante.",
+                    iconName = "spa",
+                    isActive = true
+                ),
+                ServiceModel(
+                    id = 6,
+                    name = "Diseño de Cejas & Navaja",
+                    category = "Detalle",
+                    price = 8.0,
+                    durationMinutes = 15,
+                    description = "Limpieza geométrica y definición de cejas con navaja barbera.",
+                    iconName = "remove_red_eye",
+                    isActive = true
                 )
+            )
 
-                for (service in defaultServices) {
-                    insertService(service)
-                }
+            for (service in defaultServices) {
+                insertService(service)
             }
-
-            val clientsSnapshot = clientsCollection.limit(1).get().await()
-            if (clientsSnapshot.isEmpty) {
-                insertUser(
-                    ClientUserModel(
-                        id = 1,
-                        name = "Carlos Mendoza",
-                        email = "carlos.mendoza@gmail.com",
-                        phone = "+34 612 345 678",
-                        role = "CLIENT",
-                        preferredBarber = "Manuel",
-                        avatarInitials = "CM"
-                    )
-                )
-                insertUser(
-                    ClientUserModel(
-                        id = 99,
-                        name = "Admin ManFar",
-                        email = "admin@manfarbarbershop.com",
-                        phone = "+34 910 000 111",
-                        role = "ADMIN",
-                        preferredBarber = "Todos",
-                        avatarInitials = "MF"
-                    )
-                )
-            }
-        } catch (_: Exception) {
-            // Seeding failsafe
         }
+    }
+
+    companion object {
+        const val ADMIN_RECIPIENT = "ADMIN"
+        private const val TAG = "BarbershopRepository"
     }
 }

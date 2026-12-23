@@ -70,10 +70,10 @@ import com.example.shared.ui.theme.TextWhite
 
 @Composable
 fun AuthScreen(
-    onLoginSuccess: () -> Unit,
-    onQuickRoleSelect: (role: String, email: String, name: String) -> Unit,
-    onEmailPasswordAuth: ((email: String, password: String, isRegister: Boolean, name: String) -> Unit)? = null,
-    onGoogleSignInClick: (() -> Unit)? = null,
+    onEmailPasswordAuth: (email: String, password: String, isRegister: Boolean, name: String) -> Unit,
+    onGoogleSignInClick: () -> Unit,
+    // Accesos de demostración sin autenticar: solo para builds sin backend
+    onQuickRoleSelect: ((role: String, email: String, name: String) -> Unit)? = null,
     externalErrorMessage: String? = null,
     isLoading: Boolean = false,
     modifier: Modifier = Modifier
@@ -246,13 +246,7 @@ fun AuthScreen(
                                 return@Button
                             }
                             val userName = if (name.isNotBlank()) name else email.substringBefore("@")
-                            if (onEmailPasswordAuth != null) {
-                                onEmailPasswordAuth(email.trim(), password, isRegisterMode, userName)
-                            } else {
-                                val role = if (email.contains("admin", ignoreCase = true) ||
-                                    email.equals("admin@manfarbarbershop.com", ignoreCase = true)) "ADMIN" else "CLIENT"
-                                onQuickRoleSelect(role, email.trim(), userName)
-                            }
+                            onEmailPasswordAuth(email.trim(), password, isRegisterMode, userName)
                         },
                         enabled = !isLoading,
                         colors = ButtonDefaults.buttonColors(containerColor = GoldLight),
@@ -283,12 +277,7 @@ fun AuthScreen(
                     OutlinedButton(
                         onClick = {
                             localErrorMessage = null
-                            if (onGoogleSignInClick != null) {
-                                onGoogleSignInClick()
-                            } else {
-                                onQuickRoleSelect("CLIENT", "usuario.google@gmail.com", "Cliente Google")
-                                onLoginSuccess()
-                            }
+                            onGoogleSignInClick()
                         },
                         enabled = !isLoading,
                         shape = RoundedCornerShape(12.dp),
@@ -325,65 +314,67 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             // Quick Demo Switcher Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, DarkBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+            if (onQuickRoleSelect != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
+                    shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, DarkBorder)
                 ) {
-                    Text(
-                        text = "Acceso Rápido Demo",
-                        color = GoldPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Selecciona un rol preconfigurado para probar el sistema:",
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Button(
-                            onClick = {
-                                onQuickRoleSelect("CLIENT", "carlos.mendoza@gmail.com", "Carlos Mendoza")
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = DarkSurface),
-                            shape = RoundedCornerShape(10.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, GoldLight.copy(alpha = 0.5f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                        ) {
-                            Icon(Icons.Default.Person, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Cliente", color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+                        Text(
+                            text = "Acceso Rápido Demo",
+                            color = GoldPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Selecciona un rol preconfigurado para probar el sistema:",
+                            color = TextMuted,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center
+                        )
 
-                        Button(
-                            onClick = {
-                                onQuickRoleSelect("ADMIN", "admin@manfarbarbershop.com", "Admin ManFar")
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = DarkSurface),
-                            shape = RoundedCornerShape(10.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, GoldAmberGlow.copy(alpha = 0.5f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp)
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = GoldAmberGlow, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Administrador", color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = {
+                                    onQuickRoleSelect("CLIENT", "carlos.mendoza@gmail.com", "Carlos Mendoza")
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = DarkSurface),
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, GoldLight.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                            ) {
+                                Icon(Icons.Default.Person, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Cliente", color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            Button(
+                                onClick = {
+                                    onQuickRoleSelect("ADMIN", "admin@manfarbarbershop.com", "Admin ManFar")
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = DarkSurface),
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, GoldAmberGlow.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                            ) {
+                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = GoldAmberGlow, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Administrador", color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

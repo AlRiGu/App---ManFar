@@ -71,6 +71,7 @@ import com.example.data.mapper.toEntity
 import com.example.data.mapper.toModel
 import com.example.data.mapper.toShared
 import com.example.data.local.AppDatabase
+import com.example.data.local.entity.AppointmentEntity
 import com.example.data.repository.BarbershopRepository
 import com.example.ui.components.NotificationsCenterDialog
 import com.example.ui.components.ToastNotificationBanner
@@ -152,11 +153,12 @@ fun ManFarAppRoot(viewModel: BarbershopViewModel) {
     val selectedBarber by viewModel.selectedBarber.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
     val selectedTime by viewModel.selectedTime.collectAsState()
+    val isBooking by viewModel.isBooking.collectAsState()
     val bookingNotes by viewModel.bookingNotes.collectAsState()
     val availableSlots by viewModel.availableSlots.collectAsState()
 
     var showNotificationsDialog by remember { mutableStateOf(false) }
-    var showBookingSuccessDialog by remember { mutableStateOf(false) }
+    var bookedAppointment by remember { mutableStateOf<AppointmentEntity?>(null) }
 
     Box(
         modifier = Modifier
@@ -166,10 +168,6 @@ fun ManFarAppRoot(viewModel: BarbershopViewModel) {
     ) {
         if (!isLoggedIn) {
             AuthScreen(
-                onLoginSuccess = { /* ViewModel already handles login state */ },
-                onQuickRoleSelect = { role, email, name ->
-                    viewModel.loginQuick(role, email, name)
-                },
                 onEmailPasswordAuth = { email, password, isRegister, name ->
                     viewModel.authenticateWithEmailPassword(email, password, isRegister, name)
                 },
@@ -235,10 +233,9 @@ fun ManFarAppRoot(viewModel: BarbershopViewModel) {
                                 onSelectTime = { viewModel.selectTime(it) },
                                 onNotesChange = { viewModel.setBookingNotes(it) },
                                 onConfirmBooking = {
-                                    viewModel.confirmBooking {
-                                        showBookingSuccessDialog = true
-                                    }
+                                    viewModel.confirmBooking { bookedAppointment = it }
                                 },
+                                isSubmitting = isBooking,
                                 onBack = {
                                     viewModel.setTab("CLIENT_HOME")
                                 }
@@ -263,8 +260,10 @@ fun ManFarAppRoot(viewModel: BarbershopViewModel) {
                                 onUpdateProfile = { updatedModel ->
                                     viewModel.updateUserProfile(updatedModel.toEntity())
                                 },
-                                onSwitchToAdmin = {
-                                    viewModel.switchRole("ADMIN")
+                                onSwitchToAdmin = if (currentUser.role == "ADMIN") {
+                                    { viewModel.switchRole("ADMIN") }
+                                } else {
+                                    null
                                 },
                                 onLogout = {
                                     viewModel.logout()
@@ -349,10 +348,10 @@ fun ManFarAppRoot(viewModel: BarbershopViewModel) {
         }
 
         // Booking Success Dialog
-        if (showBookingSuccessDialog) {
+        bookedAppointment?.let { booked ->
             AlertDialog(
                 onDismissRequest = {
-                    showBookingSuccessDialog = false
+                    bookedAppointment = null
                     viewModel.setTab("CLIENT_APPOINTMENTS")
                 },
                 containerColor = DarkSurface,
@@ -375,7 +374,7 @@ fun ManFarAppRoot(viewModel: BarbershopViewModel) {
                 },
                 text = {
                     Text(
-                        text = "Tu reserva para ${selectedService?.name ?: "Servicio"} con ${selectedBarber.name} el día $selectedDate a las $selectedTime ha sido registrada. Hemos enviado un recordatorio a tus notificaciones.",
+                        text = "Tu reserva para ${booked.serviceName} con ${booked.barberName} el día ${booked.date} a las ${booked.timeSlot} ha sido registrada.",
                         color = TextSilver,
                         fontSize = 13.sp,
                         lineHeight = 18.sp
@@ -384,7 +383,7 @@ fun ManFarAppRoot(viewModel: BarbershopViewModel) {
                 confirmButton = {
                     Button(
                         onClick = {
-                            showBookingSuccessDialog = false
+                            bookedAppointment = null
                             viewModel.setTab("CLIENT_APPOINTMENTS")
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = GoldLight),

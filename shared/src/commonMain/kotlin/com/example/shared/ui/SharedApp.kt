@@ -72,6 +72,10 @@ import com.example.shared.ui.theme.GoldLight
 import com.example.shared.ui.theme.ManFarBarbershopTheme
 import com.example.shared.ui.theme.TextMuted
 import com.example.shared.ui.theme.TextSilver
+import com.example.shared.currentLocalDateTimeIso
+import com.example.shared.util.generateBookingDays
+import com.example.shared.util.plusDaysIso
+import com.example.shared.util.todayIso
 
 val DefaultSeedServices = listOf(
     ServiceModel(
@@ -165,20 +169,26 @@ val DefaultSeedClients = listOf(
     )
 )
 
-val DefaultSeedBlocks = listOf(
+private fun defaultSeedBlocks(today: String) = listOf(
     AvailabilityBlockModel(
         id = 1,
         blockType = "TIME_RANGE",
-        date = "2026-09-02",
+        date = today,
         startTime = "14:00",
         endTime = "15:00",
         reason = "Descanso & Almuerzo"
     )
 )
 
+/**
+ * Demo sin backend: los datos viven en memoria y el acceso no se autentica.
+ * El modo administrador solo se abre desde el acceso rápido de demostración.
+ */
 @Composable
 fun SharedApp() {
     ManFarBarbershopTheme {
+        val today = remember { todayIso() }
+        var isAdminAccount by remember { mutableStateOf(false) }
         var isAuthenticated by remember { mutableStateOf(false) }
         var currentUser by remember {
             mutableStateOf(
@@ -196,14 +206,14 @@ fun SharedApp() {
         var services by remember { mutableStateOf(DefaultSeedServices) }
         var selectedService by remember { mutableStateOf<ServiceModel?>(null) }
         var selectedBarber by remember { mutableStateOf<Barber>(AvailableBarbers.first()) }
-        var selectedDate by remember { mutableStateOf("2026-09-02") }
-        var selectedTime by remember { mutableStateOf<String?>("11:15") }
+        var selectedDate by remember { mutableStateOf(today) }
+        var selectedTime by remember { mutableStateOf<String?>(null) }
         var bookingNotes by remember { mutableStateOf("") }
         var showNotificationsDialog by remember { mutableStateOf(false) }
         var activeNotificationToast by remember { mutableStateOf<NotificationModel?>(null) }
 
         var clientsList by remember { mutableStateOf(DefaultSeedClients) }
-        var availabilityBlocks by remember { mutableStateOf(DefaultSeedBlocks) }
+        var availabilityBlocks by remember { mutableStateOf(defaultSeedBlocks(today)) }
 
         var appointments by remember {
             mutableStateOf(
@@ -217,7 +227,7 @@ fun SharedApp() {
                         serviceId = 2,
                         serviceName = "Degradado Skin Fade VIP",
                         servicePrice = 22.0,
-                        date = "2026-09-02",
+                        date = today,
                         timeSlot = "16:30",
                         status = "CONFIRMED",
                         notes = "Corte bien bajo"
@@ -231,7 +241,7 @@ fun SharedApp() {
                         serviceId = 3,
                         serviceName = "Ritual Barba & Toalla Caliente",
                         servicePrice = 16.0,
-                        date = "2026-09-02",
+                        date = today,
                         timeSlot = "12:00",
                         status = "COMPLETED",
                         notes = "Aceite de eucalipto"
@@ -245,7 +255,7 @@ fun SharedApp() {
                         serviceId = 4,
                         serviceName = "Combo Royal: Corte + Barba",
                         servicePrice = 32.0,
-                        date = "2026-09-03",
+                        date = plusDaysIso(today, 1),
                         timeSlot = "10:30",
                         status = "PENDING",
                         notes = "Primera vez en ManFar"
@@ -275,11 +285,23 @@ fun SharedApp() {
             )
         }
 
-        val availableSlots = remember(selectedDate, appointments, availabilityBlocks) {
+        val availableSlots = remember(selectedDate, selectedService, appointments, availabilityBlocks) {
+            val occupied = appointments
+                .filter { it.date == selectedDate && it.status != "CANCELLED" }
+                .flatMap { appt ->
+                    val duration = services.find { it.id == appt.serviceId }?.durationMinutes
+                    BarbershopCoreLogic.slotsCoveredBy(
+                        appt.timeSlot,
+                        duration ?: BarbershopCoreLogic.SLOT_LENGTH_MINUTES
+                    )
+                }
+                .toSet()
             BarbershopCoreLogic.computeAvailableTimeSlots(
                 selectedDate = selectedDate,
-                appointments = appointments,
-                blocks = availabilityBlocks
+                occupiedSlots = occupied,
+                blocks = availabilityBlocks,
+                durationMinutes = selectedService?.durationMinutes ?: BarbershopCoreLogic.SLOT_LENGTH_MINUTES,
+                nowIso = currentLocalDateTimeIso()
             )
         }
 
@@ -294,21 +316,14 @@ fun SharedApp() {
                 completedAppointmentsCount = completed.size,
                 averageTicket = avg,
                 totalClientsCount = clientsList.size,
-                todayAppointmentsCount = appointments.count { it.date == selectedDate && it.status != "CANCELLED" },
+                todayAppointmentsCount = appointments.count { it.date == today && it.status != "CANCELLED" },
                 projectedRevenue = confirmed.sumOf { it.servicePrice }
             )
         }
 
         val incomeByDay = remember(appointments) {
-            val daysList = listOf(
-                "2026-08-28" to "Vie 28",
-                "2026-08-29" to "Sáb 29",
-                "2026-08-30" to "Dom 30",
-                "2026-08-31" to "Lun 31",
-                "2026-09-01" to "Mar 01",
-                "2026-09-02" to "Mié 02",
-                "2026-09-03" to "Jue 03"
-            )
+            val daysList = generateBookingDays(plusDaysIso(today, -6), count = 7)
+                .map { it.isoDate to "${it.dayOfWeek} ${it.dayNumber}" }
             daysList.map { (dateIso, label) ->
                 val dayAppts = appointments.filter {
                     it.date == dateIso && (it.status == "COMPLETED" || it.status == "CONFIRMED")
@@ -341,15 +356,12 @@ fun SharedApp() {
             }.sortedByDescending { it.revenue }
         }
 
-        val isCurrentUserAdmin = currentUser.role.equals("ADMIN", ignoreCase = true) || 
-                currentUser.email.contains("admin", ignoreCase = true)
+        val isCurrentUserAdmin = currentUser.role.equals("ADMIN", ignoreCase = true)
 
         // Strict navigation guard: Force redirection to ADMIN_DASHBOARD on iOS/KMP when role == ADMIN
         LaunchedEffect(currentUser.role, isAuthenticated) {
             if (isAuthenticated) {
-                val isAdmin = currentUser.role.equals("ADMIN", ignoreCase = true) ||
-                        currentUser.email.contains("admin", ignoreCase = true)
-                if (isAdmin) {
+                if (isCurrentUserAdmin) {
                     if (activeTab.startsWith("CLIENT_") || activeTab == "CLIENT_HOME") {
                         activeTab = "ADMIN_DASHBOARD"
                     }
@@ -357,53 +369,35 @@ fun SharedApp() {
             }
         }
 
+        fun signInDemo(role: String, email: String, name: String) {
+            val displayName = name.ifBlank { email.substringBefore("@") }
+            val initials = displayName.trim().split(" ")
+                .filter { it.isNotBlank() }
+                .map { it.first().uppercaseChar() }
+                .joinToString("")
+                .take(2)
+                .ifBlank { "CL" }
+            isAdminAccount = role == "ADMIN"
+            currentUser = currentUser.copy(
+                name = displayName,
+                email = email.trim(),
+                role = role,
+                avatarInitials = initials
+            )
+            isAuthenticated = true
+            activeTab = if (role == "ADMIN") "ADMIN_DASHBOARD" else "CLIENT_HOME"
+        }
+
         if (!isAuthenticated) {
             AuthScreen(
-                onLoginSuccess = {
-                    isAuthenticated = true
-                    val isAdmin = currentUser.role.equals("ADMIN", ignoreCase = true) || 
-                            currentUser.email.contains("admin", ignoreCase = true)
-                    activeTab = if (isAdmin) "ADMIN_DASHBOARD" else "CLIENT_HOME"
-                },
                 onQuickRoleSelect = { selectedRole, email, name ->
-                    val resolvedRole = if (selectedRole.equals("ADMIN", ignoreCase = true) ||
-                        email.contains("admin", ignoreCase = true) ||
-                        email.equals("admin@manfarbarbershop.com", ignoreCase = true)) "ADMIN" else "CLIENT"
-                    val initials = name.trim().split(" ")
-                        .filter { it.isNotBlank() }
-                        .map { it.first().uppercaseChar() }
-                        .joinToString("")
-                        .take(2)
-                        .ifBlank { if (resolvedRole == "ADMIN") "MF" else "CL" }
-
-                    currentUser = currentUser.copy(
-                        name = name,
-                        email = email,
-                        role = resolvedRole,
-                        avatarInitials = initials
-                    )
-                    isAuthenticated = true
-                    activeTab = if (resolvedRole == "ADMIN") "ADMIN_DASHBOARD" else "CLIENT_HOME"
+                    signInDemo(selectedRole, email, name)
                 },
-                onEmailPasswordAuth = { email, password, isRegister, name ->
-                    val resolvedRole = if (email.contains("admin", ignoreCase = true) ||
-                        email.equals("admin@manfarbarbershop.com", ignoreCase = true)) "ADMIN" else "CLIENT"
-                    val displayName = if (name.isNotBlank()) name else if (resolvedRole == "ADMIN") "Admin ManFar" else email.substringBefore("@")
-                    val initials = displayName.trim().split(" ")
-                        .filter { it.isNotBlank() }
-                        .map { it.first().uppercaseChar() }
-                        .joinToString("")
-                        .take(2)
-                        .ifBlank { if (resolvedRole == "ADMIN") "MF" else "CL" }
-
-                    currentUser = currentUser.copy(
-                        name = displayName,
-                        email = email.trim(),
-                        role = resolvedRole,
-                        avatarInitials = initials
-                    )
-                    isAuthenticated = true
-                    activeTab = if (resolvedRole == "ADMIN") "ADMIN_DASHBOARD" else "CLIENT_HOME"
+                onEmailPasswordAuth = { email, _, _, name ->
+                    signInDemo("CLIENT", email, name)
+                },
+                onGoogleSignInClick = {
+                    signInDemo("CLIENT", "usuario.google@gmail.com", "Cliente Google")
                 },
                 modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             )
@@ -604,23 +598,31 @@ fun SharedApp() {
                                 notes = bookingNotes,
                                 availableSlots = availableSlots,
                                 user = currentUser,
-                                onSelectService = { selectedService = it },
+                                onSelectService = {
+                                    selectedService = it
+                                    selectedTime = null
+                                },
                                 onSelectBarber = { selectedBarber = it },
-                                onSelectDate = { selectedDate = it },
+                                onSelectDate = {
+                                    selectedDate = it
+                                    selectedTime = null
+                                },
                                 onSelectTime = { selectedTime = it },
                                 onNotesChange = { bookingNotes = it },
-                                onConfirmBooking = {
+                                onConfirmBooking = confirm@{
+                                    val service = selectedService ?: return@confirm
+                                    val time = selectedTime ?: return@confirm
                                     val newAppt = AppointmentModel(
                                         id = (appointments.maxOfOrNull { it.id } ?: 100) + 1,
                                         clientName = currentUser.name,
                                         clientEmail = currentUser.email,
                                         clientPhone = currentUser.phone,
                                         barberName = selectedBarber.name,
-                                        serviceId = selectedService?.id ?: 1,
-                                        serviceName = selectedService?.name ?: "Corte",
-                                        servicePrice = selectedService?.price ?: 20.0,
+                                        serviceId = service.id,
+                                        serviceName = service.name,
+                                        servicePrice = service.price,
                                         date = selectedDate,
-                                        timeSlot = selectedTime ?: "10:00",
+                                        timeSlot = time,
                                         notes = bookingNotes,
                                         status = "CONFIRMED"
                                     )
@@ -628,8 +630,10 @@ fun SharedApp() {
                                     activeNotificationToast = NotificationModel(
                                         id = 999,
                                         title = "¡Cita Confirmada!",
-                                        message = "$selectedDate • $selectedTime con ${selectedBarber.name}"
+                                        message = "$selectedDate • $time con ${selectedBarber.name}"
                                     )
+                                    selectedTime = null
+                                    bookingNotes = ""
                                     activeTab = "CLIENT_APPOINTMENTS"
                                 },
                                 onBack = {
@@ -671,18 +675,13 @@ fun SharedApp() {
                                         message = "Tus datos personales se han guardado."
                                     )
                                 },
-                                onSwitchToAdmin = {
-                                    currentUser = currentUser.copy(
-                                        role = "ADMIN",
-                                        name = if (currentUser.name.isNotBlank()) currentUser.name else "Admin ManFar",
-                                        email = if (currentUser.email.isNotBlank()) currentUser.email else "admin@manfarbarbershop.com"
-                                    )
-                                    activeTab = "ADMIN_DASHBOARD"
-                                    activeNotificationToast = NotificationModel(
-                                        id = 996,
-                                        title = "Modo Administrador Activo ✂️",
-                                        message = "Has ingresado al panel de gestión ManFar."
-                                    )
+                                onSwitchToAdmin = if (isAdminAccount) {
+                                    {
+                                        currentUser = currentUser.copy(role = "ADMIN")
+                                        activeTab = "ADMIN_DASHBOARD"
+                                    }
+                                } else {
+                                    null
                                 },
                                 onLogout = {
                                     isAuthenticated = false
@@ -740,6 +739,8 @@ fun SharedApp() {
                                 onNavigateToClients = { activeTab = "ADMIN_CLIENTS" },
                                 onSwitchToClient = {
                                     currentUser = currentUser.copy(role = "CLIENT")
+                                    selectedDate = today
+                                    selectedTime = null
                                     activeTab = "CLIENT_HOME"
                                 }
                             )

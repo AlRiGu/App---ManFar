@@ -66,6 +66,8 @@ import com.example.ui.theme.StatusCancelled
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextSilver
 import com.example.ui.theme.TextWhite
+import com.example.shared.util.isValidIsoDate
+import com.example.shared.util.normalizeTime
 import java.time.LocalDate
 
 @Composable
@@ -269,6 +271,11 @@ fun AdminAvailabilityScreen(
             var isAllDay by remember { mutableStateOf(false) }
             var startTime by remember { mutableStateOf("14:00") }
             var endTime by remember { mutableStateOf("15:30") }
+            val normalizedStart = normalizeTime(startTime)
+            val normalizedEnd = normalizeTime(endTime)
+            val isDateValid = isValidIsoDate(blockDate)
+            val isRangeValid = normalizedStart != null && normalizedEnd != null && normalizedStart < normalizedEnd
+            val canSave = isDateValid && (isAllDay || isRangeValid)
 
             AlertDialog(
                 onDismissRequest = { isAddingBlock = false },
@@ -287,6 +294,7 @@ fun AdminAvailabilityScreen(
                             value = blockDate,
                             onValueChange = { blockDate = it },
                             label = { Text("Fecha (YYYY-MM-DD)") },
+                            isError = !isDateValid,
                             colors = getTextFieldColors(),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
@@ -319,6 +327,7 @@ fun AdminAvailabilityScreen(
                                     value = startTime,
                                     onValueChange = { startTime = it },
                                     label = { Text("Desde (HH:mm)") },
+                                    isError = !isRangeValid,
                                     colors = getTextFieldColors(),
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
@@ -329,6 +338,7 @@ fun AdminAvailabilityScreen(
                                     value = endTime,
                                     onValueChange = { endTime = it },
                                     label = { Text("Hasta (HH:mm)") },
+                                    isError = !isRangeValid,
                                     colors = getTextFieldColors(),
                                     singleLine = true,
                                     shape = RoundedCornerShape(10.dp),
@@ -353,14 +363,15 @@ fun AdminAvailabilityScreen(
                         onClick = {
                             val newBlock = AvailabilityBlockEntity(
                                 blockType = if (isAllDay) "FULL_DAY" else "TIME_RANGE",
-                                date = blockDate.ifBlank { LocalDate.now().toString() },
-                                startTime = if (isAllDay) "" else startTime,
-                                endTime = if (isAllDay) "" else endTime,
+                                date = blockDate,
+                                startTime = if (isAllDay) "" else normalizedStart.orEmpty(),
+                                endTime = if (isAllDay) "" else normalizedEnd.orEmpty(),
                                 reason = blockReason.ifBlank { if (isAllDay) "Día No Laborable" else "Horario Reservado/Bloqueado" }
                             )
                             onAddBlock(newBlock)
                             isAddingBlock = false
                         },
+                        enabled = canSave,
                         colors = ButtonDefaults.buttonColors(containerColor = GoldLight),
                         shape = RoundedCornerShape(8.dp)
                     ) {

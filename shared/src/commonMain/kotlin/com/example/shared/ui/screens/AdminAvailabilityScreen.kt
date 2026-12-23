@@ -52,6 +52,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.shared.currentTimeMillis
+import com.example.shared.util.isValidIsoDate
+import com.example.shared.util.normalizeTime
+import com.example.shared.util.plusDaysIso
+import com.example.shared.util.todayIso
 import com.example.shared.model.AvailabilityBlockModel
 import com.example.shared.ui.theme.DarkBorder
 import com.example.shared.ui.theme.DarkBorderGold
@@ -293,11 +297,16 @@ fun AddAvailabilityBlockDialog(
     onDismiss: () -> Unit,
     onAdd: (AvailabilityBlockModel) -> Unit
 ) {
-    var dateStr by remember { mutableStateOf("2026-09-03") }
+    var dateStr by remember { mutableStateOf(plusDaysIso(todayIso(), 1)) }
     var isFullDay by remember { mutableStateOf(false) }
     var startTime by remember { mutableStateOf("14:00") }
     var endTime by remember { mutableStateOf("16:00") }
     var reason by remember { mutableStateOf("Descanso / Mantenimiento") }
+    val normalizedStart = normalizeTime(startTime)
+    val normalizedEnd = normalizeTime(endTime)
+    val isDateValid = isValidIsoDate(dateStr)
+    val isRangeValid = normalizedStart != null && normalizedEnd != null && normalizedStart < normalizedEnd
+    val canSave = isDateValid && (isFullDay || isRangeValid)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -312,6 +321,7 @@ fun AddAvailabilityBlockDialog(
                     value = dateStr,
                     onValueChange = { dateStr = it },
                     label = { Text("Fecha (AAAA-MM-DD)") },
+                    isError = !isDateValid,
                     colors = getTextFieldColors(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -339,6 +349,7 @@ fun AddAvailabilityBlockDialog(
                             value = startTime,
                             onValueChange = { startTime = it },
                             label = { Text("Hora Inicio (HH:mm)") },
+                            isError = !isRangeValid,
                             colors = getTextFieldColors(),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -347,6 +358,7 @@ fun AddAvailabilityBlockDialog(
                             value = endTime,
                             onValueChange = { endTime = it },
                             label = { Text("Hora Fin (HH:mm)") },
+                            isError = !isRangeValid,
                             colors = getTextFieldColors(),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -372,12 +384,13 @@ fun AddAvailabilityBlockDialog(
                             id = currentTimeMillis(),
                             blockType = if (isFullDay) "FULL_DAY" else "TIME_RANGE",
                             date = dateStr,
-                            startTime = if (isFullDay) "" else startTime,
-                            endTime = if (isFullDay) "" else endTime,
+                            startTime = if (isFullDay) "" else normalizedStart.orEmpty(),
+                            endTime = if (isFullDay) "" else normalizedEnd.orEmpty(),
                             reason = reason
                         )
                     )
                 },
+                enabled = canSave,
                 colors = ButtonDefaults.buttonColors(containerColor = GoldLight)
             ) {
                 Text("Bloquear", color = DarkObsidian, fontWeight = FontWeight.Bold)

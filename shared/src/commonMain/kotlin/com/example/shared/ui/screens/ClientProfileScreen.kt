@@ -65,7 +65,7 @@ import com.example.shared.ui.theme.getTextFieldColors
 fun ClientProfileScreen(
     user: ClientUserModel,
     onUpdateProfile: (ClientUserModel) -> Unit,
-    onSwitchToAdmin: () -> Unit,
+    onSwitchToAdmin: (() -> Unit)?,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -334,22 +334,24 @@ fun ClientProfileScreen(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // Switch to Admin Panel Button
-        Button(
-            onClick = onSwitchToAdmin,
-            colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated),
-            shape = RoundedCornerShape(12.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, GoldAmberGlow.copy(alpha = 0.5f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-        ) {
-            Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = GoldAmberGlow, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Entrar a Panel de Administración", color = GoldAmberGlow, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        }
+        // Switch to Admin Panel Button (solo para administradores)
+        if (onSwitchToAdmin != null) {
+            Button(
+                onClick = onSwitchToAdmin,
+                colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated),
+                shape = RoundedCornerShape(12.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, GoldAmberGlow.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = GoldAmberGlow, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Entrar a Panel de Administración", color = GoldAmberGlow, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
 
-        Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+        }
 
         // Logout
         Button(
