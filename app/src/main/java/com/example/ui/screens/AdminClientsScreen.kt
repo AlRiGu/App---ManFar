@@ -23,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
@@ -261,12 +260,6 @@ fun AdminClientsScreen(
                                         Icon(Icons.Default.Call, contentDescription = null, tint = TextMuted, modifier = Modifier.size(12.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(text = client.phone.ifBlank { "Sin teléfono" }, color = TextSilver, fontSize = 11.sp)
-                                    }
-
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.ContentCut, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(12.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(text = "Barbero: ${client.preferredBarber}", color = GoldPrimary, fontSize = 11.sp)
                                     }
                                 }
                             }

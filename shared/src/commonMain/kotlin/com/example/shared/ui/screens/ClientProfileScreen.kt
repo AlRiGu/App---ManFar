@@ -21,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Person
@@ -72,13 +71,10 @@ fun ClientProfileScreen(
 ) {
     var name by remember(user) { mutableStateOf(user.name) }
     var phone by remember(user) { mutableStateOf(user.phone) }
-    var preferredBarber by remember(user) { mutableStateOf(user.preferredBarber) }
     var isEditing by remember { mutableStateOf(false) }
 
     val visits = appointments.filter { it.status == "COMPLETED" }
     val favoriteService = visits.groupingBy { it.serviceName }.eachCount().maxByOrNull { it.value }?.key
-
-    val barbersList = listOf("Manuel")
 
     Column(
         modifier = modifier
@@ -230,7 +226,7 @@ fun ClientProfileScreen(
 
                     Button(
                         onClick = {
-                            onUpdateProfile(user.copy(name = name, phone = phone, preferredBarber = preferredBarber))
+                            onUpdateProfile(user.copy(name = name, phone = phone))
                             isEditing = false
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = GoldLight),
@@ -245,56 +241,6 @@ fun ClientProfileScreen(
                     ProfileFieldRow(icon = Icons.Default.Email, label = "Correo", value = user.email)
                     Spacer(modifier = Modifier.height(10.dp))
                     ProfileFieldRow(icon = Icons.Default.Call, label = "Teléfono", value = user.phone.ifBlank { "No registrado" })
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Preferred Barber Selection
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
-            shape = RoundedCornerShape(16.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, DarkBorder)
-        ) {
-            Column(modifier = Modifier.padding(18.dp)) {
-                Text(
-                    text = "Barbero Preferido",
-                    color = TextWhite,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Se preseleccionará automáticamente al agendar",
-                    color = TextSilver,
-                    fontSize = 11.sp
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                barbersList.forEach { barber ->
-                    val isSelected = preferredBarber == barber
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) GoldLight.copy(alpha = 0.15f) else DarkSurface)
-                            .border(1.dp, if (isSelected) GoldLight else DarkBorder, RoundedCornerShape(10.dp))
-                            .clickable {
-                                preferredBarber = barber
-                                onUpdateProfile(user.copy(preferredBarber = barber))
-                            }
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(text = barber, color = if (isSelected) GoldLight else TextWhite, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        if (isSelected) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
-                        }
-                    }
                 }
             }
         }

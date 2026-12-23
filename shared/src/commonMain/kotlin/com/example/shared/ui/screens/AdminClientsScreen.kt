@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
@@ -211,11 +210,6 @@ fun AdminClientsScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(client.phone, color = TextSilver, fontSize = 12.sp)
                             }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.ContentCut, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Barbero preferido: ${client.preferredBarber}", color = TextSilver, fontSize = 12.sp)
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Box(
