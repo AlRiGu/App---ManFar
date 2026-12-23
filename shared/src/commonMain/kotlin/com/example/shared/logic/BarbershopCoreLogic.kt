@@ -95,7 +95,8 @@ object BarbershopCoreLogic {
             val reason = when {
                 "${selectedDate}T$time" <= nowIso -> "Pasado"
                 time in occupiedSlots -> "Ocupado"
-                block != null -> block.reason.ifBlank { "Bloqueado" }
+                // El motivo puede ser personal: solo se muestra al administrador
+                block != null -> "Bloqueado"
                 slotsCoveredBy(time, durationMinutes, baseSlots).any { it in occupiedSlots } -> "No cabe"
                 else -> null
             }

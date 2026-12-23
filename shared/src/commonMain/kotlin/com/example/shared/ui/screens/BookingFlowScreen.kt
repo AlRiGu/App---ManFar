@@ -334,7 +334,7 @@ fun BookingFlowScreen(
                                         )
                                         if (!slot.isAvailable) {
                                             Text(
-                                                text = slot.unavailableReason.take(8),
+                                                text = slot.unavailableReason,
                                                 color = Color(0xFFEF4444),
                                                 fontSize = 9.sp
                                             )

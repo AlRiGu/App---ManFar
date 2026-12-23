@@ -95,4 +95,20 @@ class BookingLogicTest {
         assertNull(normalizeTime("24:00"))
         assertNull(normalizeTime("nueve"))
     }
+
+    @Test
+    fun `el cliente no ve el motivo de un bloqueo`() {
+        val slots = BarbershopCoreLogic.computeAvailableTimeSlots(
+            selectedDate = "2030-01-10",
+            occupiedSlots = emptySet(),
+            blocks = listOf(
+                AvailabilityBlockModel(date = "2030-01-10", blockType = "FULL_DAY", reason = "Médico")
+            ),
+            durationMinutes = 30,
+            nowIso = "2030-01-01T09:00"
+        )
+
+        assertTrue(slots.isNotEmpty())
+        assertTrue(slots.all { !it.isAvailable && it.unavailableReason == "Bloqueado" })
+    }
 }
