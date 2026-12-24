@@ -12,4 +12,6 @@ for i in $(seq 60); do grep -qE "SELFTEST (FIN|FALLO)" build/selftest.log && bre
 sleep 3; xcrun simctl io "$UDID" screenshot build/tras-test.png
 run ui build/ui.log; sleep 15; xcrun simctl io "$UDID" screenshot build/sesion-recuperada.png
 echo ==== ; cat build/selftest.log | tail -80; echo ====; tail -20 build/ui.log; ls ~/Library/Logs/DiagnosticReports | grep -i iosapp
+set +x
+for f in pantalla-inicial tras-test sesion-recuperada; do sips -s format jpeg -s formatOptions 55 --resampleWidth 420 build/$f.png --out build/$f.jpg > /dev/null; echo "IMG $f $(base64 -i build/$f.jpg | tr -d '\n')"; done
 grep -q "SELFTEST FIN CORRECTO" build/selftest.log
