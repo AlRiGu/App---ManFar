@@ -24,10 +24,8 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -74,7 +72,6 @@ fun AdminDashboardScreen(
     onConfirmAppointment: (AppointmentModel) -> Unit,
     onCompleteAppointment: (AppointmentModel) -> Unit,
     onCancelAppointment: (AppointmentModel) -> Unit,
-    onSendBroadcastReminders: () -> Unit,
     onNavigateToCalendar: () -> Unit,
     onNavigateToServices: () -> Unit,
     onNavigateToAvailability: () -> Unit,
@@ -100,7 +97,10 @@ fun AdminDashboardScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
@@ -124,8 +124,9 @@ fun AdminDashboardScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "ManFar Barbershop • Administración",
+                                text = "ManFar Barbershop",
                                 color = GoldPrimary,
+                                maxLines = 1,
                                 fontSize = 12.sp
                             )
                         }
@@ -133,6 +134,7 @@ fun AdminDashboardScreen(
 
                     Button(
                         onClick = onSwitchToClient,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceElevated),
                         shape = RoundedCornerShape(10.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, GoldLight.copy(alpha = 0.4f)),
@@ -219,60 +221,7 @@ fun AdminDashboardScreen(
             }
         }
 
-        // 4. Send Broadcast Push Reminders Button
-        item {
-            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
-                    shape = RoundedCornerShape(16.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, DarkBorderGold)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.NotificationsActive,
-                                    contentDescription = null,
-                                    tint = GoldAmberGlow,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Recordatorios Push Automáticos",
-                                    color = TextWhite,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Enviar alerta de confirmación a todos los clientes agendados",
-                                color = TextSilver,
-                                fontSize = 11.sp
-                            )
-                        }
-
-                        Button(
-                            onClick = onSendBroadcastReminders,
-                            colors = ButtonDefaults.buttonColors(containerColor = GoldLight),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.height(38.dp)
-                        ) {
-                            Icon(Icons.Default.Send, contentDescription = null, tint = DarkObsidian, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Enviar", color = DarkObsidian, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
+        item { Spacer(modifier = Modifier.height(12.dp)) }
 
         // 5. Interactive Daily Income Chart Card
         item {
@@ -379,7 +328,8 @@ fun AdminShortcutCard(
                     text = subtitle,
                     color = TextSilver,
                     fontSize = 11.sp,
-                    maxLines = 1
+                    lineHeight = 14.sp,
+                    maxLines = 2
                 )
             }
         }

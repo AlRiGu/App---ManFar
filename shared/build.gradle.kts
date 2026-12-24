@@ -16,7 +16,6 @@ kotlin {
     }
 
     listOf(
-        iosX64(),
         iosArm64(),
         iosSimulatorArm64()
     ).forEach { iosTarget ->
@@ -40,6 +39,8 @@ kotlin {
             implementation(libs.kotlinx.coroutines.android)
         }
         iosMain.dependencies {
+            implementation(libs.gitlive.firebase.auth)
+            implementation(libs.gitlive.firebase.firestore)
         }
     }
 }

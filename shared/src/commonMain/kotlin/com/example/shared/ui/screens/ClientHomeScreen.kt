@@ -78,9 +78,10 @@ fun ClientHomeScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf("Todos") }
-    val categories = listOf("Todos", "Cortes", "Barba", "Combos", "Tratamientos")
+    // Los filtros salen del catálogo, así nunca queda uno sin servicios
+    val categories = listOf("Todos") + activeServices.map { it.category }.distinctBy { it.lowercase() }
 
-    val filteredServices = if (selectedCategory == "Todos") {
+    val filteredServices = if (selectedCategory !in categories || selectedCategory == "Todos") {
         activeServices
     } else {
         activeServices.filter { it.category.equals(selectedCategory, ignoreCase = true) }
@@ -294,7 +295,8 @@ fun ClientHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     categories.forEach { category ->
-                        val isSelected = selectedCategory == category
+                        val isSelected = selectedCategory == category ||
+                            (category == "Todos" && selectedCategory !in categories)
                         FilterChip(
                             selected = isSelected,
                             onClick = { selectedCategory = category },

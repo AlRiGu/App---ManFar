@@ -37,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -87,10 +88,17 @@ fun BookingFlowScreen(
     onNotesChange: (String) -> Unit,
     onConfirmBooking: () -> Unit,
     onBack: () -> Unit,
+    isSubmitting: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var currentStep by remember { mutableIntStateOf(if (selectedService != null) 2 else 1) }
-    val daysList = remember(selectedDate) { generateBookingDays(selectedDate.ifBlank { "2026-08-31" }) }
+    val daysList = remember { generateBookingDays() }
+    val isSelectedTimeAvailable = availableSlots.any { it.time == selectedTime && it.isAvailable }
+
+    // Si el horario deja de ser válido antes de confirmar, se vuelve a la selección de hora
+    LaunchedEffect(currentStep, selectedTime) {
+        if (currentStep == 3 && selectedTime == null) currentStep = 2
+    }
 
     Column(
         modifier = modifier
@@ -326,7 +334,7 @@ fun BookingFlowScreen(
                                         )
                                         if (!slot.isAvailable) {
                                             Text(
-                                                text = slot.unavailableReason.take(8),
+                                                text = slot.unavailableReason,
                                                 color = Color(0xFFEF4444),
                                                 fontSize = 9.sp
                                             )
@@ -340,7 +348,7 @@ fun BookingFlowScreen(
 
                         Button(
                             onClick = { currentStep = 3 },
-                            enabled = selectedTime != null,
+                            enabled = selectedService != null && isSelectedTimeAvailable,
                             colors = ButtonDefaults.buttonColors(containerColor = GoldLight),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -487,6 +495,7 @@ fun BookingFlowScreen(
 
                         Button(
                             onClick = onConfirmBooking,
+                            enabled = !isSubmitting,
                             colors = ButtonDefaults.buttonColors(containerColor = GoldLight),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
@@ -495,7 +504,7 @@ fun BookingFlowScreen(
                         ) {
                             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = DarkObsidian)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Confirmar Cita Ahora", color = DarkObsidian, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(if (isSubmitting) "Reservando..." else "Confirmar Cita Ahora", color = DarkObsidian, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

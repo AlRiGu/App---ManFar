@@ -55,6 +55,8 @@ import com.example.shared.ui.theme.TextMuted
 import com.example.shared.ui.theme.TextSilver
 import com.example.shared.ui.theme.TextWhite
 import com.example.shared.util.generateBookingDays
+import com.example.shared.util.plusDaysIso
+import com.example.shared.util.todayIso
 
 @Composable
 fun AdminCalendarScreen(
@@ -70,7 +72,7 @@ fun AdminCalendarScreen(
     var selectedStatusFilter by remember { mutableStateOf("Todas") }
     val statusFilters = listOf("Todas", "Pendientes", "Confirmadas", "Completadas", "Canceladas")
 
-    val bookingDays = remember { generateBookingDays(selectedDate.ifBlank { "2026-08-31" }) }
+    val bookingDays = remember { generateBookingDays(plusDaysIso(todayIso(), -3), count = 17) }
 
     // Filter appointments for the selected date
     val dayAppointments = appointments.filter { it.date == selectedDate }

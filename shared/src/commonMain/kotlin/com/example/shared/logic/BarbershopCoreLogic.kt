@@ -7,8 +7,11 @@ import com.example.shared.model.ClientUserModel
 import com.example.shared.model.ServiceModel
 import com.example.shared.model.ServiceRevenueShare
 import com.example.shared.model.TimeSlotItem
+import com.example.shared.util.parseTimeToMinutes
 
 object BarbershopCoreLogic {
+
+    const val SLOT_LENGTH_MINUTES = 45
 
     val STANDARD_TIME_SLOTS = listOf(
         "09:00", "09:45", "10:30", "11:15", "12:00",
@@ -39,37 +42,65 @@ object BarbershopCoreLogic {
         )
     }
 
+    /**
+     * Huecos de la agenda que ocupa un servicio de [durationMinutes] que empieza a las [startTime].
+     * Un servicio de 60 min a las 10:30 ocupa 10:30 y 11:15.
+     */
+    fun slotsCoveredBy(
+        startTime: String,
+        durationMinutes: Int,
+        baseSlots: List<String> = STANDARD_TIME_SLOTS
+    ): List<String> {
+        val start = parseTimeToMinutes(startTime) ?: return emptyList()
+        val end = start + maxOf(durationMinutes, 1)
+        return baseSlots.filter { slot ->
+            val slotStart = parseTimeToMinutes(slot) ?: return@filter false
+            slotStart < end && slotStart + SLOT_LENGTH_MINUTES > start
+        }
+    }
+
+    /** Bloqueo que se solapa con el servicio, o null. La hora de fin del bloqueo queda libre. */
+    fun findOverlappingBlock(
+        startTime: String,
+        durationMinutes: Int,
+        dayBlocks: List<AvailabilityBlockModel>
+    ): AvailabilityBlockModel? {
+        dayBlocks.firstOrNull { it.blockType == "FULL_DAY" }?.let { return it }
+        val start = parseTimeToMinutes(startTime) ?: return null
+        val end = start + maxOf(durationMinutes, 1)
+        return dayBlocks.firstOrNull { block ->
+            val blockStart = parseTimeToMinutes(block.startTime)
+            val blockEnd = parseTimeToMinutes(block.endTime)
+            blockStart != null && blockEnd != null && start < blockEnd && end > blockStart
+        }
+    }
+
+    /**
+     * @param occupiedSlots horas ya reservadas en [selectedDate]
+     * @param durationMinutes duración del servicio que se quiere reservar
+     * @param nowIso fecha y hora local actual (yyyy-MM-ddTHH:mm)
+     */
     fun computeAvailableTimeSlots(
         selectedDate: String,
-        appointments: List<AppointmentModel>,
+        occupiedSlots: Set<String>,
         blocks: List<AvailabilityBlockModel>,
+        durationMinutes: Int,
+        nowIso: String,
         baseSlots: List<String> = STANDARD_TIME_SLOTS
     ): List<TimeSlotItem> {
-        val dayAppointments = appointments.filter { it.date == selectedDate && it.status != "CANCELLED" }
         val dayBlocks = blocks.filter { it.date == selectedDate }
-        val isFullDayBlocked = dayBlocks.any { it.blockType == "FULL_DAY" }
 
         return baseSlots.map { time ->
-            if (isFullDayBlocked) {
-                val reason = dayBlocks.firstOrNull { it.blockType == "FULL_DAY" }?.reason ?: "Día no laborable"
-                TimeSlotItem(time = time, isAvailable = false, unavailableReason = reason)
-            } else {
-                val isBooked = dayAppointments.any { it.timeSlot == time }
-                val isTimeBlocked = dayBlocks.any { b ->
-                    b.blockType == "TIME_RANGE" && time >= b.startTime && time <= b.endTime
-                }
-
-                if (isBooked) {
-                    TimeSlotItem(time = time, isAvailable = false, unavailableReason = "Ocupado")
-                } else if (isTimeBlocked) {
-                    val reason = dayBlocks.firstOrNull {
-                        it.blockType == "TIME_RANGE" && time >= it.startTime && time <= it.endTime
-                    }?.reason ?: "Bloqueado"
-                    TimeSlotItem(time = time, isAvailable = false, unavailableReason = reason)
-                } else {
-                    TimeSlotItem(time = time, isAvailable = true)
-                }
+            val block = findOverlappingBlock(time, durationMinutes, dayBlocks)
+            val reason = when {
+                "${selectedDate}T$time" <= nowIso -> "Pasado"
+                time in occupiedSlots -> "Ocupado"
+                // El motivo puede ser personal: solo se muestra al administrador
+                block != null -> "Bloqueado"
+                slotsCoveredBy(time, durationMinutes, baseSlots).any { it in occupiedSlots } -> "No cabe"
+                else -> null
             }
+            TimeSlotItem(time = time, isAvailable = reason == null, unavailableReason = reason ?: "")
         }
     }
 

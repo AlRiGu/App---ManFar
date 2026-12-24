@@ -120,6 +120,18 @@ Aplicación móvil moderna de gestión y reservas para barberías construida con
 
 ---
 
+## 🔐 Acceso y reglas de Firestore
+
+- **Administradores**: el rol no depende del email. Para dar de alta a uno, crea en la consola de Firebase el documento `admins/{uid}` (puede estar vacío), donde `uid` es el identificador del usuario en Firebase Authentication.
+- **Reglas**: están en `firestore.rules`. Hay que publicarlas para que los datos queden protegidos:
+  ```bash
+  firebase deploy --only firestore:rules --project <id-del-proyecto>
+  ```
+- **Reservas**: cada hueco ocupado es un documento de la colección `slots`, que se crea en la misma transacción que la cita. Así no puede haber dos citas a la misma hora.
+- **iOS**: usa el mismo proyecto de Firebase que Android (`iosApp/GoogleService-Info.plist`) mediante el SDK de GitLive. El código está en `shared/src/iosMain/.../firebase` y guarda los datos con el mismo formato que `BarbershopRepository` en Android: si cambias uno, cambia el otro. El acceso con Google todavía no está disponible en iOS.
+
+---
+
 ## 🛠️ Instrucciones de Compilación
 
 ### 🤖 Android

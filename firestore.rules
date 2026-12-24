@@ -1,0 +1,113 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    // Los administradores se dan de alta a mano en la consola: admins/{uid}
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function appointmentAfter(id) {
+      return getAfter(/databases/$(database)/documents/appointments/$(string(id))).data;
+    }
+
+    match /admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    match /services/{serviceId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /availability/{blockId} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /clients/{docId} {
+      // Mismo formato que emailToDocId() en BarbershopRepository.kt
+      function isMyDoc() {
+        return signedIn() && docId == myEmail().replace('[.]', '_').replace('@', '_at_');
+      }
+      allow get: if isAdmin()
+        || (isMyDoc() && (resource == null || resource.data.email == myEmail()));
+      allow list: if isAdmin() || (signedIn() && resource.data.email == myEmail());
+      allow create: if isAdmin() || (isMyDoc() && request.resource.data.email == myEmail());
+      allow update: if isAdmin()
+        || (isMyDoc() && resource.data.email == myEmail() && request.resource.data.email == myEmail());
+      allow delete: if isAdmin();
+    }
+
+    match /appointments/{appointmentId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.clientEmail == myEmail());
+
+      // El cliente reserva a su nombre, al precio del catálogo y ocupando el hueco a la vez
+      allow create: if isAdmin() || (
+        signedIn()
+        && request.resource.data.clientEmail == myEmail()
+        && request.resource.data.status == 'CONFIRMED'
+        && string(request.resource.data.id) == appointmentId
+        && request.resource.data.servicePrice
+          == get(/databases/$(database)/documents/services/$(string(request.resource.data.serviceId))).data.price
+        && request.resource.data.slotIds[0] == request.resource.data.date + '_' + request.resource.data.timeSlot
+        && getAfter(/databases/$(database)/documents/slots/$(request.resource.data.slotIds[0])).data.appointmentId
+          == request.resource.data.id
+      );
+
+      // Lo único que puede cambiar un cliente es cancelar su cita activa
+      allow update: if isAdmin() || (
+        signedIn()
+        && resource.data.clientEmail == myEmail()
+        && resource.data.status in ['CONFIRMED', 'PENDING']
+        && request.resource.data.status == 'CANCELLED'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Horas ocupadas, sin datos personales. Un hueco existente no se puede sobrescribir.
+    match /slots/{slotId} {
+      allow read: if signedIn();
+      allow create: if isAdmin() || (
+        signedIn()
+        && request.resource.data.keys().hasOnly(['date', 'time', 'appointmentId'])
+        && slotId == request.resource.data.date + '_' + request.resource.data.time
+        && appointmentAfter(request.resource.data.appointmentId).clientEmail == myEmail()
+        && appointmentAfter(request.resource.data.appointmentId).status == 'CONFIRMED'
+        && slotId in appointmentAfter(request.resource.data.appointmentId).slotIds
+      );
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (
+        signedIn()
+        && appointmentAfter(resource.data.appointmentId).clientEmail == myEmail()
+        && appointmentAfter(resource.data.appointmentId).status == 'CANCELLED'
+      );
+    }
+
+    match /notifications/{notificationId} {
+      function isMine(data) {
+        return signedIn() && data.recipient == myEmail();
+      }
+      allow read: if isAdmin() || isMine(resource.data);
+      allow create: if isAdmin() || (
+        signedIn() && request.resource.data.recipient in [myEmail(), 'ADMIN']
+      );
+      allow update: if isAdmin() || (
+        isMine(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead'])
+      );
+      allow delete: if isAdmin();
+    }
+  }
+}

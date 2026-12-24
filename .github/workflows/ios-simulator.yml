@@ -33,6 +33,7 @@ jobs:
       - name: Verificar versión de Xcode
         run: xcodebuild -version
 
+      # Firma local ("-"): sin firma, Firebase no puede guardar la sesión en el llavero
       - name: Compilar para el simulador de iOS
         run: |
           xcodebuild \
@@ -42,11 +43,23 @@ jobs:
             -sdk iphonesimulator \
             -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_IDENTITY="-" \
             ENABLE_USER_SCRIPT_SANDBOXING=NO \
             build
+
+      - name: Arrancar en el simulador y capturar la pantalla
+        run: |
+          UDID=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/iosApp.app
+          PID=$(xcrun simctl launch "$UDID" com.example.iosApp | awk '{print $2}')
+          sleep 15
+          xcrun simctl io "$UDID" screenshot build/pantalla-inicial.png
+          if ! ps -p "$PID" > /dev/null; then
+            echo "::error::La app se cierra al arrancar."
+            exit 1
+          fi
 
       - name: Empaquetar aplicación (.zip)
         if: success()
@@ -62,5 +75,6 @@ jobs:
           path: |
             build/Build/Products/Debug-iphonesimulator/iosApp.app
             build/Build/Products/Debug-iphonesimulator/ManFar-iOS-Simulator.zip
+            build/pantalla-inicial.png
           if-no-files-found: error
           retention-days: 7
