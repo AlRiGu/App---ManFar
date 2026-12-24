@@ -71,9 +71,8 @@ import com.example.shared.ui.theme.TextWhite
 @Composable
 fun AuthScreen(
     onEmailPasswordAuth: (email: String, password: String, isRegister: Boolean, name: String) -> Unit,
-    onGoogleSignInClick: () -> Unit,
-    // Accesos de demostración sin autenticar: solo para builds sin backend
-    onQuickRoleSelect: ((role: String, email: String, name: String) -> Unit)? = null,
+    // null oculta el botón en las plataformas que aún no tienen acceso con Google
+    onGoogleSignInClick: (() -> Unit)? = null,
     externalErrorMessage: String? = null,
     isLoading: Boolean = false,
     modifier: Modifier = Modifier
@@ -271,27 +270,29 @@ fun AuthScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    if (onGoogleSignInClick != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
 
-                    // Google Login Button
-                    OutlinedButton(
-                        onClick = {
-                            localErrorMessage = null
-                            onGoogleSignInClick()
-                        },
-                        enabled = !isLoading,
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, DarkBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    ) {
-                        Text(
-                            text = "Continuar con Google",
-                            color = TextWhite,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        // Google Login Button
+                        OutlinedButton(
+                            onClick = {
+                                localErrorMessage = null
+                                onGoogleSignInClick()
+                            },
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, DarkBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                        ) {
+                            Text(
+                                text = "Continuar con Google",
+                                color = TextWhite,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -307,75 +308,6 @@ fun AuthScreen(
                             color = GoldPrimary,
                             fontSize = 13.sp
                         )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Quick Demo Switcher Card
-            if (onQuickRoleSelect != null) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = DarkSurfaceElevated),
-                    shape = RoundedCornerShape(16.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, DarkBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "Acceso Rápido Demo",
-                            color = GoldPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Selecciona un rol preconfigurado para probar el sistema:",
-                            color = TextMuted,
-                            fontSize = 11.sp,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    onQuickRoleSelect("CLIENT", "carlos.mendoza@gmail.com", "Carlos Mendoza")
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = DarkSurface),
-                                shape = RoundedCornerShape(10.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, GoldLight.copy(alpha = 0.5f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                            ) {
-                                Icon(Icons.Default.Person, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Cliente", color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-
-                            Button(
-                                onClick = {
-                                    onQuickRoleSelect("ADMIN", "admin@manfarbarbershop.com", "Admin ManFar")
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = DarkSurface),
-                                shape = RoundedCornerShape(10.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, GoldAmberGlow.copy(alpha = 0.5f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                            ) {
-                                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = GoldAmberGlow, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Administrador", color = TextWhite, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
                     }
                 }
             }

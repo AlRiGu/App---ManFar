@@ -128,7 +128,7 @@ Aplicación móvil moderna de gestión y reservas para barberías construida con
   firebase deploy --only firestore:rules --project <id-del-proyecto>
   ```
 - **Reservas**: cada hueco ocupado es un documento de la colección `slots`, que se crea en la misma transacción que la cita. Así no puede haber dos citas a la misma hora.
-- **iOS**: sigue siendo una demo con datos en memoria, sin Firebase.
+- **iOS**: usa el mismo proyecto de Firebase que Android (`iosApp/GoogleService-Info.plist`) mediante el SDK de GitLive. El código está en `shared/src/iosMain/.../firebase` y guarda los datos con el mismo formato que `BarbershopRepository` en Android: si cambias uno, cambia el otro. El acceso con Google todavía no está disponible en iOS.
 
 ---
 
