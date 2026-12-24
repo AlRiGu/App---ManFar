@@ -9,7 +9,7 @@ import kotlinx.coroutines.MainScope
 import platform.UIKit.UIViewController
 
 // Un único estado para toda la app, aunque SwiftUI vuelva a crear el controlador
-private val appState by lazy {
+internal val appState by lazy {
     SharedAppState(FirebaseAuthGateway(), FirebaseBarbershopRepository(), MainScope())
 }
 

@@ -61,6 +61,18 @@ jobs:
             exit 1
           fi
 
+      - name: TEMPORAL prueba con emuladores
+        run: npx -y firebase-tools@14 emulators:exec --config tmp-firebase.json --only auth,firestore --project demo-manfar "bash tmp-e2e.sh"
+
+      - name: TEMPORAL capturas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tmp
+          path: |
+            build/*.png
+            build/*.log
+
       - name: Empaquetar aplicación (.zip)
         if: success()
         run: |
